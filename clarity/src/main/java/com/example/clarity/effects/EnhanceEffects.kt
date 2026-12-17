@@ -51,18 +51,35 @@ class LiveParams(initial: EnhanceSettings) : ParamSource {
     override var split: Float = NO_SPLIT
 }
 
+/**
+ * Which passes the preview's chain of effects holds. Strengths can change while the
+ * video plays, but when this changes the chain has to be rebuilt.
+ */
+data class PreviewShape(val upscale: Upscale, val deblock: Boolean) {
+    companion object {
+        fun of(settings: EnhanceSettings) = PreviewShape(
+            upscale = settings.upscale,
+            // Even at zero strength a pass costs a full-frame copy, so block smoothing is
+            // left out for videos that showed no blocks until the user asks for it.
+            deblock = settings.blocks != null || settings.deblock > 0f,
+        )
+    }
+}
+
 /** Builds the list of Media3 video effects for a set of settings. */
 @OptIn(UnstableApi::class)
 object EnhancePipeline {
 
     /**
-     * Effects for the live preview. Denoise and sharpen are always present (at zero
-     * strength they pass frames through), so strengths can change while playing. The
-     * list only needs rebuilding when [EnhanceSettings.upscale] changes.
+     * Effects for the live preview, laid out as [PreviewShape] says. Denoise and sharpen
+     * are always present (at zero strength they pass frames through), so strengths can
+     * change while playing.
      */
     fun preview(params: LiveParams): List<Effect> {
-        val upscale = params.settings.upscale
+        val shape = PreviewShape.of(params.settings)
+        val upscale = shape.upscale
         return buildList {
+            if (shape.deblock) add(DeblockEffect(params))
             add(DenoiseEffect(params))
             if (upscale != Upscale.OFF) add(UpscaleEffect(upscale.factor, params))
             add(SharpenEffect(params))
@@ -73,11 +90,18 @@ object EnhancePipeline {
     fun export(settings: EnhanceSettings): List<Effect> {
         val params = FixedParams(settings)
         return buildList {
+            if (settings.deblock > 0f) add(DeblockEffect(params))
             if (settings.denoise > 0f) add(DenoiseEffect(params))
             if (settings.upscale != Upscale.OFF) add(UpscaleEffect(settings.upscale.factor, params))
             if (settings.sharpen > 0f || settings.clarity > 0f) add(SharpenEffect(params))
         }
     }
+}
+
+@OptIn(UnstableApi::class)
+class DeblockEffect(private val params: ParamSource) : GlEffect {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
+        DeblockProgram(useHdr, params)
 }
 
 @OptIn(UnstableApi::class)
@@ -163,6 +187,29 @@ internal abstract class FragmentShaderProgram(
     }
 
     protected fun texelSize() = floatArrayOf(1f / inputWidth, 1f / inputHeight)
+}
+
+@OptIn(UnstableApi::class)
+internal class DeblockProgram(
+    useHdr: Boolean,
+    private val params: ParamSource,
+) : FragmentShaderProgram(useHdr, Shaders.DEBLOCK) {
+    override fun setUniforms(program: GlProgram) {
+        val values = params.settings.deblockShader
+        val grid = values.grid
+        program.setFloatsUniform("uInputSize", floatArrayOf(inputWidth.toFloat(), inputHeight.toFloat()))
+        program.setFloatUniform("uBlockSize", grid.size.toFloat())
+        // The grid was measured from the top of the picture. OpenGL counts rows from
+        // the bottom, which is where frames start here.
+        program.setFloatsUniform(
+            "uBlockOrigin",
+            floatArrayOf(grid.originX.toFloat(), grid.originFromBottom(inputHeight).toFloat()),
+        )
+        program.setFloatUniform("uStepWidth", values.stepWidth)
+        program.setFloatUniform("uThreshold", values.threshold)
+        program.setFloatUniform("uFlatness", values.flatness)
+        program.setFloatUniform("uSplit", params.split)
+    }
 }
 
 @OptIn(UnstableApi::class)

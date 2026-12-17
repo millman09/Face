@@ -31,7 +31,10 @@ object VideoAnalyzer {
     /** Frames to sample, as fractions of the duration. Skips the very start and end. */
     private val SAMPLE_POINTS = listOf(0.15, 0.35, 0.5, 0.65, 0.85)
 
-    /** Decode no larger than this, to bound memory for 4K and 8K sources. */
+    /**
+     * Decode no larger than this, to bound memory for 4K and 8K sources. Smaller videos
+     * are decoded at their own size.
+     */
     private const val MAX_DECODE_LONG_SIDE = 1920
 
     /** Measure a centred square of at most this many pixels a side. */
@@ -69,34 +72,48 @@ object VideoAnalyzer {
         }
     }
 
-    /** Measures grain, softness and contrast on a few frames spread through the video. */
+    /**
+     * Measures grain, softness, contrast and blockiness on a few frames spread through
+     * the video.
+     */
     @Throws(IOException::class)
     fun analyze(context: Context, uri: Uri, info: VideoInfo): VideoAnalysis {
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(context, uri)
-            // getScaledFrameAtTime takes the stored (unrotated) size.
             val storedW = retriever.intMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
             val storedH = retriever.intMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
-            val scale = min(1f, MAX_DECODE_LONG_SIDE.toFloat() / max(storedW, storedH))
-            val decodeW = max(2, (storedW * scale).roundToInt())
-            val decodeH = max(2, (storedH * scale).roundToInt())
             val durationUs = info.durationMs * 1000
-            val frames = SAMPLE_POINTS.mapNotNull { point ->
-                val bitmap = retriever.getScaledFrameAtTime(
-                    (durationUs * point).toLong(),
-                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                    decodeW,
-                    decodeH,
-                ) ?: return@mapNotNull null
+            val samples = SAMPLE_POINTS.mapNotNull { point ->
+                val timeUs = (durationUs * point).toLong()
+                val bitmap = if (max(storedW, storedH) <= MAX_DECODE_LONG_SIDE) {
+                    retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                } else {
+                    // getScaledFrameAtTime takes the stored (unrotated) size.
+                    val scale = MAX_DECODE_LONG_SIDE.toFloat() / max(storedW, storedH)
+                    retriever.getScaledFrameAtTime(
+                        timeUs,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                        max(2, (storedW * scale).roundToInt()),
+                        max(2, (storedH * scale).roundToInt()),
+                    )
+                } ?: return@mapNotNull null
+                val readable = if (bitmap.config == Bitmap.Config.HARDWARE) {
+                    bitmap.copy(Bitmap.Config.ARGB_8888, false).also { bitmap.recycle() }
+                } else {
+                    bitmap
+                }
                 try {
-                    centreLuma(bitmap)
+                    // Blocks can only be found in a frame at its own size, as the preview
+                    // and export process it.
+                    val wholeFrame = readable.width == info.size.width && readable.height == info.size.height
+                    Sample(centreLuma(readable), if (wholeFrame) blockGrid(readable) else null)
                 } finally {
-                    bitmap.recycle()
+                    readable.recycle()
                 }
             }
-            if (frames.isEmpty()) throw IOException("Couldn't decode any frames")
-            return VideoAnalysis.fromFrames(info.size, frames)
+            if (samples.isEmpty()) throw IOException("Couldn't decode any frames")
+            return VideoAnalysis.fromFrames(info.size, samples.map { it.luma }, samples.map { it.blocks })
         } catch (e: RuntimeException) {
             throw IOException("Can't analyse this video", e)
         } finally {
@@ -104,19 +121,29 @@ object VideoAnalyzer {
         }
     }
 
+    private class Sample(val luma: LumaImage, val blocks: BlockGrid?)
+
     private fun centreLuma(bitmap: Bitmap): LumaImage {
         val side = min(MAX_ANALYSIS_SIDE, min(bitmap.width, bitmap.height))
         val left = (bitmap.width - side) / 2
         val top = (bitmap.height - side) / 2
         val argb = IntArray(side * side)
-        val source = if (bitmap.config == Bitmap.Config.HARDWARE) {
-            bitmap.copy(Bitmap.Config.ARGB_8888, false)
-        } else {
-            bitmap
-        }
-        source.getPixels(argb, 0, side, left, top, side, side)
-        if (source !== bitmap) source.recycle()
+        bitmap.getPixels(argb, 0, side, left, top, side, side)
         return LumaImage.fromArgb(argb, side, side)
+    }
+
+    /** Looks for compression blocks or enlarged pixels over the whole frame. */
+    private fun blockGrid(bitmap: Bitmap): BlockGrid? {
+        val width = bitmap.width
+        val profile = EdgeProfile.Builder(width)
+        val argb = IntArray(width)
+        val row = FloatArray(width)
+        for (y in 0 until bitmap.height) {
+            bitmap.getPixels(argb, 0, width, 0, y, width, 1)
+            for (x in 0 until width) row[x] = LumaImage.brightness(argb[x])
+            profile.addRow(row)
+        }
+        return BlockDetector.detect(profile.build())
     }
 
     private class TrackFacts(val frameRate: Float?, val isHdr: Boolean)

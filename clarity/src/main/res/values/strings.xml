@@ -3,7 +3,7 @@
 
     <!-- Empty screen -->
     <string name="empty_title">Make a fuzzy video clearer</string>
-    <string name="empty_body">Clarity reduces grain, sharpens soft focus, lifts hazy contrast and can upscale low-resolution clips. Everything runs on your phone; videos are never uploaded.</string>
+    <string name="empty_body">Clarity smooths out blocky, pixelated video, reduces grain, sharpens soft focus, lifts hazy contrast and can upscale low-resolution clips. Everything runs on your phone; videos are never uploaded.</string>
     <string name="choose_video">Choose a video</string>
     <string name="choose_another">Choose another video</string>
 
@@ -18,10 +18,16 @@
     <!-- Video facts. %1$s size, %2$s duration -->
     <string name="video_info">%1$s · %2$s</string>
     <string name="video_info_hdr">%1$s · %2$s · HDR</string>
-    <string name="analysing">Checking the video for grain and blur…</string>
+    <string name="analysing">Checking the video for blocks, grain and blur…</string>
     <string name="analysis_failed">Couldn\'t measure this video, so Auto uses standard settings.</string>
     <!-- %1$s grain description, %2$s softness description -->
     <string name="analysis_result">Found: %1$s, %2$s.</string>
+    <!-- %1$s blockiness description, %2$s grain description, %3$s softness description -->
+    <string name="analysis_result_blocks">Found: %1$s, %2$s, %3$s.</string>
+
+    <string name="blocks_compression">blocky compression</string>
+    <!-- %1$d is how many times each pixel was enlarged, such as 4 -->
+    <string name="blocks_pixels">pixels enlarged %1$d×</string>
 
     <string name="grain_clean">little grain</string>
     <string name="grain_light">light grain</string>
@@ -38,6 +44,7 @@
     <string name="preset_gentle">Gentle</string>
     <string name="preset_standard">Standard</string>
     <string name="preset_strong">Strong</string>
+    <string name="deblock_label">Smooth blocks</string>
     <string name="denoise_label">Reduce grain</string>
     <string name="sharpen_label">Sharpen</string>
     <string name="clarity_label">Clarity</string>
@@ -73,5 +80,5 @@
     <string name="stop_export_confirm">Stop and leave</string>
     <string name="keep_going">Keep saving</string>
 
-    <string name="tip">Clarity works best on footage that is a little soft, grainy or low resolution. It can make details easier to see, but it can\'t recreate detail the camera never captured.</string>
+    <string name="tip">Clarity works best on footage that is a little soft, grainy, blocky or low resolution. It can make details easier to see, but it can\'t recreate detail the camera never captured.</string>
 </resources>

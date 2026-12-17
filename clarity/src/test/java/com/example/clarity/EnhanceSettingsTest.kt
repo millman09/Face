@@ -47,6 +47,46 @@ class EnhanceSettingsTest {
         assertTrue(EnhanceSettings.OFF.isNoOp)
         assertFalse(EnhanceSettings(denoise = 0.01f).isNoOp)
         assertFalse(EnhanceSettings(upscale = Upscale.X2).isNoOp)
+        assertFalse(EnhanceSettings(deblock = 0.01f).isNoOp)
+    }
+
+    @Test
+    fun deblockOff_passesFramesThrough() {
+        assertEquals(0f, EnhanceSettings(deblock = 0f, blocks = COMPRESSION_8).deblockShader.threshold)
+    }
+
+    @Test
+    fun deblock_compressionKeepsRealEdges() {
+        val full = EnhanceSettings(deblock = 1f, blocks = COMPRESSION_8).deblockShader
+        // Jumps bigger than about a quarter of the brightness range are left alone.
+        assertTrue(full.threshold in 0.15f..0.3f)
+        assertTrue(full.flatness < full.threshold)
+        val light = EnhanceSettings(deblock = 0.3f, blocks = COMPRESSION_8).deblockShader
+        assertTrue(light.threshold < full.threshold)
+        assertTrue(light.flatness < full.flatness)
+    }
+
+    @Test
+    fun deblock_smoothsEveryStepBetweenEnlargedPixels() {
+        val pixels = BlockGrid(4, 0, 0, BlockKind.PIXELS, strength = 7.0)
+        val values = EnhanceSettings(deblock = 1f, blocks = pixels).deblockShader
+        assertEquals(1f, values.threshold)
+        assertEquals(1f, values.flatness)
+        assertEquals(1f, values.stepWidth)
+        assertEquals(pixels, values.grid)
+    }
+
+    @Test
+    fun deblock_largeBlocksHaveSoftEdges() {
+        // 16-pixel blocks are usually 8-pixel blocks enlarged 2x, edges and all.
+        val enlarged = BlockGrid(16, 0, 0, BlockKind.COMPRESSION, strength = 2.0)
+        assertEquals(2f, EnhanceSettings(deblock = 0.5f, blocks = enlarged).deblockShader.stepWidth)
+        assertEquals(1f, EnhanceSettings(deblock = 0.5f, blocks = COMPRESSION_8).deblockShader.stepWidth)
+    }
+
+    @Test
+    fun deblock_guessesTheUsualGridWhenNoneWasFound() {
+        assertEquals(BlockGrid.TYPICAL, EnhanceSettings(deblock = 0.5f).deblockShader.grid)
     }
 
     @Test
@@ -80,18 +120,28 @@ class EnhanceSettingsTest {
     }
 
     @Test
+    fun presets_smoothBlocksOnlyWhenTheVideoHasThem() {
+        assertEquals(0f, Preset.STRONG.applyTo(EnhanceSettings()).deblock)
+        val blocky = Preset.STRONG.applyTo(EnhanceSettings(blocks = COMPRESSION_8))
+        assertEquals(Preset.STRONG.deblock, blocky.deblock)
+        assertEquals(COMPRESSION_8, blocky.blocks)
+    }
+
+    @Test
     fun presets_growStronger() {
         val presets = listOf(Preset.GENTLE, Preset.STANDARD, Preset.STRONG)
         presets.zipWithNext().forEach { (weaker, stronger) ->
             assertTrue(stronger.denoise > weaker.denoise)
             assertTrue(stronger.sharpen > weaker.sharpen)
             assertTrue(stronger.clarity > weaker.clarity)
+            assertTrue(stronger.deblock > weaker.deblock)
         }
     }
 
     @Test
     fun rounded_matchesSliderPercent() {
-        val settings = EnhanceSettings(denoise = 0.123f, sharpen = 0.456f, clarity = 0.999f).rounded()
+        val settings = EnhanceSettings(denoise = 0.123f, sharpen = 0.456f, clarity = 0.999f, deblock = 0.334f).rounded()
+        assertEquals(0.33f, settings.deblock, 1e-6f)
         assertEquals(0.12f, settings.denoise, 1e-6f)
         assertEquals(0.46f, settings.sharpen, 1e-6f)
         assertEquals(1.0f, settings.clarity, 1e-6f)
@@ -110,5 +160,9 @@ class EnhanceSettingsTest {
         // Tiny and huge videos are kept within sensible limits.
         assertEquals(2_000_000, exportBitrate(PixelSize(320, 240), 15f))
         assertEquals(60_000_000, exportBitrate(PixelSize(3840, 2160), 120f))
+    }
+
+    private companion object {
+        val COMPRESSION_8 = BlockGrid(8, 0, 0, BlockKind.COMPRESSION, strength = 2.5)
     }
 }

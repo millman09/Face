@@ -69,8 +69,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 video = uri,
                 loading = true,
                 preset = Preset.AUTO,
-                settings = it.settings,
                 compare = it.compare,
+            ).withSettings(
+                // The last video's blocks say nothing about this one.
+                it.settings.copy(deblock = 0f, blocks = null),
             )
         }
         val app = getApplication<Application>()
@@ -108,6 +110,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             current.copy(preset = preset).withSettings(settings)
         }
     }
+
+    fun setDeblock(value: Float) = editSettings { it.copy(deblock = value) }
 
     fun setDenoise(value: Float) = editSettings { it.copy(denoise = value) }
 

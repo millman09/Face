@@ -33,6 +33,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import com.example.clarity.databinding.ActivityMainBinding
 import com.example.clarity.effects.EnhancePipeline
+import com.example.clarity.effects.PreviewShape
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.slider.Slider
 import com.google.android.material.snackbar.Snackbar
@@ -48,7 +49,7 @@ class MainActivity : AppCompatActivity() {
 
     private var player: ExoPlayer? = null
     private var playerVideo: Uri? = null
-    private var playerUpscale: Upscale? = null
+    private var playerShape: PreviewShape? = null
     private var renderedSettings: EnhanceSettings? = null
     private var rendering = false
 
@@ -148,6 +149,7 @@ class MainActivity : AppCompatActivity() {
         controls.chipStandard.setOnClickListener { viewModel.choosePreset(Preset.STANDARD) }
         controls.chipStrong.setOnClickListener { viewModel.choosePreset(Preset.STRONG) }
 
+        controls.deblockSlider.onUserChange(viewModel::setDeblock)
         controls.denoiseSlider.onUserChange(viewModel::setDenoise)
         controls.sharpenSlider.onUserChange(viewModel::setSharpen)
         controls.claritySlider.onUserChange(viewModel::setClarity)
@@ -217,7 +219,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (hasPreview(state)) {
-            ensurePlayer(state.video!!, state.settings.upscale)
+            ensurePlayer(state.video!!, PreviewShape.of(state.settings))
         } else {
             releasePlayer(keepPosition = false)
         }
@@ -239,11 +241,25 @@ class MainActivity : AppCompatActivity() {
         val analysis = state.analysis
         controls.analysisText.text = when {
             state.loading -> getString(R.string.analysing)
-            analysis != null -> getString(
-                R.string.analysis_result,
-                getString(grainText(analysis.grain)),
-                getString(softnessText(analysis.softness)),
-            )
+            analysis != null -> {
+                val grain = getString(grainText(analysis.grain))
+                val softness = getString(softnessText(analysis.softness))
+                when (analysis.blocks?.kind) {
+                    null -> getString(R.string.analysis_result, grain, softness)
+                    BlockKind.COMPRESSION -> getString(
+                        R.string.analysis_result_blocks,
+                        getString(R.string.blocks_compression),
+                        grain,
+                        softness,
+                    )
+                    BlockKind.PIXELS -> getString(
+                        R.string.analysis_result_blocks,
+                        getString(R.string.blocks_pixels, analysis.blocks.size),
+                        grain,
+                        softness,
+                    )
+                }
+            }
             info != null -> getString(R.string.analysis_failed)
             else -> ""
         }
@@ -269,6 +285,7 @@ class MainActivity : AppCompatActivity() {
             Preset.STRONG -> controls.presetChips.check(R.id.chipStrong)
             null -> controls.presetChips.clearCheck()
         }
+        showStrength(controls.deblockSlider, controls.deblockValue, settings.deblock)
         showStrength(controls.denoiseSlider, controls.denoiseValue, settings.denoise)
         showStrength(controls.sharpenSlider, controls.sharpenValue, settings.sharpen)
         showStrength(controls.claritySlider, controls.clarityValue, settings.clarity)
@@ -324,13 +341,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun ensurePlayer(video: Uri, upscale: Upscale) {
+    private fun ensurePlayer(video: Uri, shape: PreviewShape) {
         val current = player
         if (current != null && playerVideo == video) {
-            if (playerUpscale != upscale) {
-                // Upscaling changes the frame size, so the effect chain is rebuilt.
+            if (playerShape != shape) {
+                // A pass was added or removed, or upscaling changed the frame size.
                 current.setVideoEffects(EnhancePipeline.preview(viewModel.liveParams))
-                playerUpscale = upscale
+                playerShape = shape
                 scheduleRedraw()
             }
             return
@@ -351,7 +368,7 @@ class MainActivity : AppCompatActivity() {
         binding.playerView.player = newPlayer
         player = newPlayer
         playerVideo = video
-        playerUpscale = upscale
+        playerShape = shape
     }
 
     private fun releasePlayer(keepPosition: Boolean) {
@@ -366,7 +383,7 @@ class MainActivity : AppCompatActivity() {
         binding.playerView.player = null
         player = null
         playerVideo = null
-        playerUpscale = null
+        playerShape = null
     }
 
     private fun scheduleRedraw() {

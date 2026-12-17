@@ -22,15 +22,15 @@ class LumaImage(val width: Int, val height: Int, val pixels: FloatArray) {
 
     companion object {
         /** Converts packed ARGB colours, as from `Bitmap.getPixels`, to brightness. */
-        fun fromArgb(argb: IntArray, width: Int, height: Int): LumaImage {
-            val luma = FloatArray(argb.size) { i ->
-                val c = argb[i]
-                val r = (c shr 16) and 0xFF
-                val g = (c shr 8) and 0xFF
-                val b = c and 0xFF
-                0.299f * r + 0.587f * g + 0.114f * b
-            }
-            return LumaImage(width, height, luma)
+        fun fromArgb(argb: IntArray, width: Int, height: Int): LumaImage =
+            LumaImage(width, height, FloatArray(argb.size) { brightness(argb[it]) })
+
+        /** Brightness of one packed ARGB colour, 0 to 255, with the BT.601 weights. */
+        fun brightness(argb: Int): Float {
+            val r = (argb shr 16) and 0xFF
+            val g = (argb shr 8) and 0xFF
+            val b = argb and 0xFF
+            return 0.299f * r + 0.587f * g + 0.114f * b
         }
     }
 }
@@ -253,6 +253,8 @@ data class VideoAnalysis(
     val noiseSigma: Double,
     val blurScore: Double,
     val contrast: Double,
+    /** The grid of compression blocks or enlarged pixels, if the video is blocky. */
+    val blocks: BlockGrid? = null,
 ) {
     enum class Grain { CLEAN, LIGHT, GRAINY, VERY_GRAINY }
     enum class Softness { SHARP, SLIGHTLY_SOFT, SOFT, VERY_SOFT }
@@ -280,7 +282,7 @@ data class VideoAnalysis(
             size.shortSide <= 720 -> Upscale.X1_5
             else -> Upscale.OFF
         }
-        val denoise = ((noiseSigma - 2.5) / 9.0).coerceIn(0.0, 0.8)
+        var denoise = ((noiseSigma - 2.5) / 9.0).coerceIn(0.0, 0.8)
         // The blur was measured at the original size. Upscaling spreads every edge over
         // more pixels, so the result needs more sharpening than the source suggests.
         val upscaleBoost = 0.25 * (upscale.factor - 1.0)
@@ -288,23 +290,47 @@ data class VideoAnalysis(
         // Sharpening also sharpens grain, so hold back on very grainy footage.
         if (noiseSigma > 6.0) sharpen *= 0.8
         val clarity = (0.15 + (50.0 - contrast) / 100.0).coerceIn(0.1, 0.45)
+        val deblock = when (blocks?.kind) {
+            null -> 0.0
+            // Blocks that barely show need a light touch; glaring ones all it has.
+            BlockKind.COMPRESSION -> ((blocks.strength - 1.2) / 1.5).coerceIn(0.35, 1.0)
+            BlockKind.PIXELS -> 1.0
+        }
+        // Sharpening would bring back the block edges that smoothing just removed.
+        if (blocks != null) sharpen = min(sharpen, MAX_SHARPEN_WHEN_BLOCKY)
+        // Heavy compression also leaves faint checks and ripples inside the blocks,
+        // which the noise filter evens out. The grain measurement doesn't see them.
+        if (blocks?.kind == BlockKind.COMPRESSION) denoise = max(denoise, MIN_DENOISE_WHEN_COMPRESSED)
         return EnhanceSettings(
             denoise = denoise.toFloat(),
             sharpen = sharpen.toFloat(),
             clarity = clarity.toFloat(),
             upscale = upscale,
+            deblock = deblock.toFloat(),
+            blocks = blocks,
         ).rounded()
     }
 
     companion object {
-        /** Combines frames by taking the median of each measurement. */
-        fun fromFrames(size: PixelSize, frames: List<LumaImage>): VideoAnalysis {
+        private const val MAX_SHARPEN_WHEN_BLOCKY = 0.35
+        private const val MIN_DENOISE_WHEN_COMPRESSED = 0.3
+
+        /**
+         * Combines frames by taking the median of each measurement, and the block grid
+         * that most of [blockGrids] (one per frame, measured on whole frames) agree on.
+         */
+        fun fromFrames(
+            size: PixelSize,
+            frames: List<LumaImage>,
+            blockGrids: List<BlockGrid?> = emptyList(),
+        ): VideoAnalysis {
             require(frames.isNotEmpty()) { "Need at least one frame" }
             return VideoAnalysis(
                 size = size,
                 noiseSigma = median(frames.map(ImageMetrics::noiseSigma)),
                 blurScore = median(frames.map(ImageMetrics::blurScore)),
                 contrast = median(frames.map(ImageMetrics::contrast)),
+                blocks = BlockDetector.combine(blockGrids),
             )
         }
 

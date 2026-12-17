@@ -36,6 +36,83 @@ float luma(vec3 c) {
 """
 
     /**
+     * Removes blockiness: the squares of heavily compressed video, or the big square
+     * pixels of a clip that was enlarged without smoothing.
+     *
+     * The blocks sit on a grid found by the analysis. At each grid line this measures
+     * the jump in brightness between the two blocks and spreads it out as a ramp that
+     * reaches halfway into each block, so neighbouring blocks blend into one another
+     * instead of meeting at a hard edge. For flat blocks this is the same as
+     * interpolating between block centres, which turns enlarged pixels back into a
+     * smooth picture. Texture inside the blocks is kept.
+     *
+     * A jump only counts as an artefact if it is small enough and both blocks change
+     * little next to it; anything else is an edge in the picture itself and is left
+     * alone. The jump is measured net of any gradient running through both blocks, so
+     * smooth shading counts as smooth.
+     *
+     * Blocks in a video that was enlarged after it was compressed have soft edges a
+     * few pixels wide. `uStepWidth` is that width: measurements are taken that far
+     * apart, and the ramp is eased in over it so it doesn't overshoot.
+     */
+    const val DEBLOCK = COMMON + """
+uniform vec2 uInputSize;
+uniform float uBlockSize;
+uniform vec2 uBlockOrigin;
+uniform float uStepWidth;
+uniform float uThreshold;
+uniform float uFlatness;
+
+// Colour at a position along one axis, in pixels from the frame edge (pixel i spans
+// i to i + 1), keeping the other coordinate of the current pixel.
+vec3 colorAt(float position, vec2 axis, vec2 center) {
+  vec2 point = mix(center, vec2(position), axis);
+  return texture2D(uTexSampler, point / uInputSize).rgb;
+}
+
+// Correction from the grid line at `line` (in pixels from the frame edge) along `axis`,
+// for a pixel `dist` pixels from it on the side `side` (-1 before, +1 after).
+vec3 boundaryRamp(float line, vec2 axis, vec2 center, float dist, float side) {
+  vec3 p1 = colorAt(line - 1.5 * uStepWidth, axis, center);
+  vec3 p0 = colorAt(line - 0.5 * uStepWidth, axis, center);
+  vec3 q0 = colorAt(line + 0.5 * uStepWidth, axis, center);
+  vec3 q1 = colorAt(line + 1.5 * uStepWidth, axis, center);
+  // The jump across the line, less the slope either side of it.
+  vec3 jump = (q0 - p0) - 0.5 * ((p0 - p1) + (q1 - q0));
+  float jumpSize = abs(luma(jump));
+  float inside = max(abs(luma(p0 - p1)), abs(luma(q1 - q0)));
+  // Fade in and out rather than switching, so blocks don't flicker between frames.
+  float artefact = (1.0 - smoothstep(0.75 * uThreshold, uThreshold, jumpSize))
+      * (1.0 - smoothstep(0.75 * uFlatness, uFlatness, inside));
+  float ramp = max(0.0, 0.5 - dist / uBlockSize);
+  // A soft edge has already moved the pixels nearest the line part of the way.
+  float ease = clamp(dist / max(uStepWidth - 0.5, 0.5), 0.0, 1.0);
+  return -side * jump * ramp * ease * artefact;
+}
+
+void main() {
+  vec4 color = texture2D(uTexSampler, vTexSamplingCoord);
+  if (uThreshold <= 0.0 || vTexSamplingCoord.x < uSplit) {
+    gl_FragColor = color;
+    return;
+  }
+  vec2 center = vTexSamplingCoord * uInputSize;
+  vec2 index = floor(center);
+  // Where the current block starts and ends, in pixels from the frame edge.
+  vec2 local = mod(index - uBlockOrigin, uBlockSize);
+  vec2 start = index - local;
+  vec2 end = start + uBlockSize;
+  vec2 fromStart = local + 0.5;
+  vec2 toEnd = uBlockSize - fromStart;
+  vec3 fix = boundaryRamp(start.x, vec2(1.0, 0.0), center, fromStart.x, 1.0)
+      + boundaryRamp(end.x, vec2(1.0, 0.0), center, toEnd.x, -1.0)
+      + boundaryRamp(start.y, vec2(0.0, 1.0), center, fromStart.y, 1.0)
+      + boundaryRamp(end.y, vec2(0.0, 1.0), center, toEnd.y, -1.0);
+  gl_FragColor = vec4(clamp(color.rgb + fix, 0.0, 1.0), color.a);
+}
+"""
+
+    /**
      * Edge-preserving noise reduction: a 5 x 5 bilateral filter. Neighbours are averaged
      * in, weighted down by distance and by how different their colour is, so grain is
      * smoothed while edges between distinct areas stay put.

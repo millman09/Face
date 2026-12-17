@@ -24,16 +24,50 @@ data class EnhanceSettings(
     val sharpen: Float = 0f,
     val clarity: Float = 0f,
     val upscale: Upscale = Upscale.OFF,
+    /** How much to smooth away blocks: compression squares or enlarged pixels. */
+    val deblock: Float = 0f,
+    /** Where the blocks are, as measured. Null if the analysis found none. */
+    val blocks: BlockGrid? = null,
 ) {
     init {
         require(denoise in 0f..1f) { "denoise must be in 0..1, was $denoise" }
         require(sharpen in 0f..1f) { "sharpen must be in 0..1, was $sharpen" }
         require(clarity in 0f..1f) { "clarity must be in 0..1, was $clarity" }
+        require(deblock in 0f..1f) { "deblock must be in 0..1, was $deblock" }
     }
 
     /** True when the exported video would look the same as the original. */
     val isNoOp: Boolean
-        get() = denoise == 0f && sharpen == 0f && clarity == 0f && upscale == Upscale.OFF
+        get() = deblock == 0f && denoise == 0f && sharpen == 0f && clarity == 0f && upscale == Upscale.OFF
+
+    /** Values for the block smoothing shader. */
+    val deblockShader: DeblockShaderValues
+        get() {
+            val grid = blocks ?: BlockGrid.TYPICAL
+            if (deblock == 0f) return DeblockShaderValues(grid, stepWidth = 1f, threshold = 0f, flatness = 0f)
+            return when (grid.kind) {
+                // Smooth a jump between blocks only if it is small and both blocks change
+                // little next to it; bigger jumps are edges in the picture itself. In
+                // 0..1 colour units: at full strength, jumps up to about 65 of 255.
+                BlockKind.COMPRESSION -> DeblockShaderValues(
+                    grid,
+                    // Compression blocks are 8 pixels across. Larger ones come from a
+                    // video enlarged after it was compressed, which also softened their
+                    // edges by the same factor.
+                    stepWidth = max(1f, grid.size / 8f),
+                    threshold = 0.04f + 0.22f * deblock,
+                    flatness = 0.02f + 0.12f * deblock,
+                )
+                // Every jump between enlarged pixels is an artefact. At full strength,
+                // smooth them all, which joins the pixels with straight ramps.
+                BlockKind.PIXELS -> DeblockShaderValues(
+                    grid,
+                    stepWidth = 1f,
+                    threshold = 0.1f + 0.9f * deblock,
+                    flatness = 0.1f + 0.9f * deblock,
+                )
+            }
+        }
 
     /** Values for the edge-preserving (bilateral) noise filter. */
     val denoiseShader: DenoiseShaderValues
@@ -70,6 +104,7 @@ data class EnhanceSettings(
 
     /** Rounds each strength to the nearest whole percent, as shown on the sliders. */
     fun rounded(): EnhanceSettings = copy(
+        deblock = roundPercent(deblock),
         denoise = roundPercent(denoise),
         sharpen = roundPercent(sharpen),
         clarity = roundPercent(clarity),
@@ -82,6 +117,19 @@ data class EnhanceSettings(
     }
 }
 
+/**
+ * Values for the block smoothing shader. [stepWidth] is how many pixels a block edge is
+ * spread over, [threshold] the largest jump between blocks that counts as an artefact
+ * and [flatness] the most a block may change next to its edge, both in 0..1 colour
+ * units. A threshold of 0 turns the pass off.
+ */
+data class DeblockShaderValues(
+    val grid: BlockGrid,
+    val stepWidth: Float,
+    val threshold: Float,
+    val flatness: Float,
+)
+
 data class DenoiseShaderValues(val strength: Float, val rangeFactor: Float, val spatialFactor: Float)
 
 data class SharpenShaderValues(
@@ -92,16 +140,23 @@ data class SharpenShaderValues(
     val overshoot: Float,
 )
 
-/** Ready-made strengths. [AUTO] uses values measured from the video itself. */
-enum class Preset(val denoise: Float, val sharpen: Float, val clarity: Float) {
-    AUTO(0f, 0f, 0f),
-    GENTLE(0.20f, 0.35f, 0.15f),
-    STANDARD(0.35f, 0.60f, 0.30f),
-    STRONG(0.55f, 0.90f, 0.45f);
+/**
+ * Ready-made strengths. [AUTO] uses values measured from the video itself. Blocks are
+ * only smoothed when the analysis found some.
+ */
+enum class Preset(val denoise: Float, val sharpen: Float, val clarity: Float, val deblock: Float) {
+    AUTO(0f, 0f, 0f, 0f),
+    GENTLE(0.20f, 0.35f, 0.15f, 0.40f),
+    STANDARD(0.35f, 0.60f, 0.30f, 0.65f),
+    STRONG(0.55f, 0.90f, 0.45f, 0.90f);
 
     /** Applies this preset's strengths and keeps the chosen upscale. */
-    fun applyTo(settings: EnhanceSettings): EnhanceSettings =
-        settings.copy(denoise = denoise, sharpen = sharpen, clarity = clarity)
+    fun applyTo(settings: EnhanceSettings): EnhanceSettings = settings.copy(
+        denoise = denoise,
+        sharpen = sharpen,
+        clarity = clarity,
+        deblock = if (settings.blocks != null) deblock else 0f,
+    )
 }
 
 /** A width and height in pixels. */

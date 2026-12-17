@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="white">#FFFFFFFF</color>
+    <color name="black">#FF000000</color>
+
+    <color name="brand_primary">#FF00658E</color>
+    <color name="brand_container">#FFC7E7FF</color>
+    <color name="brand_on_container">#FF001E2E</color>
+    <color name="brand_secondary">#FF4F616E</color>
+    <color name="brand_surface">#FFF7F9FC</color>
+
+    <color name="brand_primary_dark">#FF85CFFF</color>
+    <color name="brand_on_primary_dark">#FF00344C</color>
+    <color name="brand_container_dark">#FF004C6C</color>
+    <color name="brand_on_container_dark">#FFC7E7FF</color>
+    <color name="brand_secondary_dark">#FFB6C9D8</color>
+    <color name="brand_surface_dark">#FF0F1417</color>
+
+    <color name="launcher_background">#FF00507A</color>
+</resources>

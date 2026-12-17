@@ -1,0 +1,127 @@
+<resources>
+    <string name="app_name">Clarity</string>
+
+    <!-- Empty screen -->
+    <string name="empty_title">Make a fuzzy video clearer</string>
+    <string name="empty_body">Clarity smooths out blocky, pixelated video, reduces grain, sharpens soft focus, lifts hazy contrast and can upscale low-resolution clips, with an AI model for the sharpest results. Everything runs on your phone: Clarity has no internet access, so your videos never leave it.</string>
+    <string name="choose_video">Choose a video</string>
+    <string name="choose_another">Choose another video</string>
+
+    <!-- Preview -->
+    <string name="compare_original">Original</string>
+    <string name="compare_split">Split</string>
+    <string name="compare_enhanced">Enhanced</string>
+    <string name="compare_label">Compare</string>
+    <!-- %1$s is a zoom level such as 2.5 -->
+    <string name="zoom_level">%1$s×</string>
+    <string name="ai_badge_working">AI working on this frame…</string>
+    <string name="ai_badge_done">AI preview</string>
+    <string name="preview_failed">The preview couldn\'t play this video. You can still try saving a clear copy.</string>
+    <string name="load_failed">Clarity can\'t read this file. Try a different video.</string>
+
+    <!-- Video facts. %1$s size, %2$s duration -->
+    <string name="video_info">%1$s · %2$s</string>
+    <string name="video_info_hdr">%1$s · %2$s · HDR</string>
+    <string name="analysing">Checking the video for blocks, grain and blur…</string>
+    <string name="analysis_failed">Couldn\'t measure this video, so Auto uses standard settings.</string>
+    <!-- %1$s grain description, %2$s softness description -->
+    <string name="analysis_result">Found: %1$s, %2$s.</string>
+    <!-- %1$s blockiness description, %2$s grain description, %3$s softness description -->
+    <string name="analysis_result_blocks">Found: %1$s, %2$s, %3$s.</string>
+
+    <string name="blocks_compression">blocky compression</string>
+    <!-- %1$d is how many times each pixel was enlarged, such as 4 -->
+    <string name="blocks_pixels">pixels enlarged %1$d×</string>
+
+    <string name="grain_clean">little grain</string>
+    <string name="grain_light">light grain</string>
+    <string name="grain_grainy">noticeable grain</string>
+    <string name="grain_very">heavy grain</string>
+    <string name="soft_sharp">already sharp</string>
+    <string name="soft_slight">slightly soft focus</string>
+    <string name="soft_soft">soft focus</string>
+    <string name="soft_very">very soft focus</string>
+
+    <!-- Controls -->
+    <string name="preset_label">Preset</string>
+    <string name="preset_auto">Auto</string>
+    <string name="preset_gentle">Gentle</string>
+    <string name="preset_standard">Standard</string>
+    <string name="preset_strong">Strong</string>
+    <string name="preset_max">Max</string>
+    <string name="deblock_label">Smooth blocks</string>
+    <string name="denoise_label">Reduce grain</string>
+    <string name="sharpen_label">Sharpen</string>
+    <string name="clarity_label">Clarity</string>
+    <string name="upscale_label">Upscale</string>
+    <string name="upscale_off">Off</string>
+    <string name="upscale_1_5">1.5×</string>
+    <string name="upscale_2">2×</string>
+    <!-- %1$d is 0 to 100 -->
+    <string name="percent">%1$d%%</string>
+    <string name="ai_label">AI upscaling</string>
+    <string name="ai_description">Uses an AI model for much sharper, cleaner detail. It takes seconds per frame, so the preview shows it when you pause, and saving takes far longer.</string>
+    <string name="ai_status_pause">Pause the video to see the AI on that frame.</string>
+    <string name="ai_status_waiting">The AI will start on this frame in a moment.</string>
+    <string name="ai_status_working">The AI is working on this frame…</string>
+    <!-- %1$s is a time such as 2.4 s; %2$s is GPU or CPU -->
+    <string name="ai_status_done">That frame took %1$s on the %2$s.</string>
+    <!-- %1$s is a time such as 2.4 s; %2$s is GPU or CPU; %3$s is a time such as 35 min -->
+    <string name="ai_status_done_estimate">That frame took %1$s on the %2$s, so saving this video takes about %3$s.</string>
+    <string name="ai_status_stopped">Stopped. Pause again to see the AI.</string>
+    <string name="ai_status_failed">The AI couldn\'t run on this phone.</string>
+    <!-- %1$s is the error message -->
+    <string name="ai_status_failed_reason">The AI couldn\'t run on this phone: %1$s</string>
+    <string name="ai_status_hdr">The preview can\'t show the AI on HDR video, but the saved copy uses it.</string>
+    <string name="processor_gpu">GPU</string>
+    <string name="processor_cpu">processor</string>
+    <!-- Durations. %1$s is a number such as 2.4 -->
+    <string name="duration_seconds">%1$s s</string>
+    <!-- %1$d is a whole number of minutes -->
+    <string name="duration_minutes">%1$d min</string>
+    <!-- %1$d hours, %2$d minutes -->
+    <string name="duration_hours">%1$d h %2$d min</string>
+    <!-- %1$s is a size such as 1920 × 1080 -->
+    <string name="output_size">Saves as %1$s</string>
+    <string name="output_size_hdr">Saves as %1$s, converted from HDR to standard range</string>
+    <string name="output_size_capped">Saves as %1$s (the largest size most phones can encode)</string>
+
+    <!-- Export -->
+    <string name="export">Save clear copy</string>
+    <string name="export_nothing">Raise a slider or turn on upscaling or AI to save a copy.</string>
+    <!-- %1$d is 0 to 100 -->
+    <string name="exporting">Saving clear copy… %1$d%%</string>
+    <!-- %1$d is 0 to 100; %2$s is a time such as 12 min -->
+    <string name="exporting_left">Saving clear copy… %1$d%%, about %2$s left</string>
+    <string name="exporting_hint">You can leave Clarity or lock the phone; saving carries on, and the notification shows how far it has got.</string>
+    <string name="export_timed_out">Saving stopped after 6 hours in the background, the most Android allows. Opening Clarity now and then during a long save resets that limit.</string>
+    <!-- %1$s file name, %2$s folder -->
+    <string name="export_done">Saved %1$s to %2$s</string>
+    <string name="export_failed">Couldn\'t save the video.</string>
+    <!-- %1$s is the error message -->
+    <string name="export_failed_reason">Couldn\'t save the video: %1$s</string>
+    <string name="cancel">Cancel</string>
+    <string name="play">Play</string>
+    <string name="dismiss">Dismiss</string>
+    <string name="no_player">No app on this phone can play the video.</string>
+
+    <!-- Notifications while saving in the background -->
+    <string name="channel_saving">Saving</string>
+    <string name="channel_results">Finished saves</string>
+    <string name="notify_saving_title">Saving clear copy</string>
+    <!-- %1$d is 0 to 100 -->
+    <string name="notify_saving_percent">%1$d%%</string>
+    <!-- %1$d is 0 to 100; %2$s is a time such as 12 min -->
+    <string name="notify_saving_left">%1$d%%, about %2$s left</string>
+    <string name="notify_saved_title">Clear copy saved</string>
+    <!-- %1$s file name, %2$s folder -->
+    <string name="notify_saved_text">%1$s is in %2$s.</string>
+    <string name="notify_failed_title">Couldn\'t save the clear copy</string>
+
+    <string name="tip">Pinch the preview to zoom in, drag to look around, and double-tap to zoom back out.\n\nClarity works best on footage that is a little soft, grainy, blocky or low resolution. It can make details easier to see, but it can\'t recreate detail the camera never captured. The AI fills in convincing edges and textures, which may not be exactly what was there.</string>
+
+    <!-- Licences -->
+    <string name="licences">Open-source licences</string>
+    <string name="licences_intro">AI upscaling uses the Real-ESRGAN model realesr-general-x4v3 by Xintao Wang and others, run with Google\'s LiteRT. Video is processed with AndroidX Media3. LiteRT and Media3 are under the Apache License 2.0. The model\'s licence:</string>
+    <string name="close">Close</string>
+</resources>

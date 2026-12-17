@@ -3,9 +3,9 @@
 Clarity is an Android app (Android 10 and later) that cleans up soft, grainy, blocky
 or low-resolution video on the phone. Pick a clip, watch the effect live with a
 before/after split view, pinch to zoom in on the detail, then save a clear copy to
-`Movies/Clarity` in the gallery. An optional AI model gives the sharpest results.
-Nothing is uploaded: decoding, processing, the AI and encoding all happen on the
-device.
+`Movies/Clarity` in the gallery, which carries on in the background. An optional AI
+model gives the sharpest results. Everything stays on the phone (see
+[Privacy](#privacy)).
 
 ## What it does
 
@@ -119,6 +119,41 @@ phones record by default, is converted to standard range first, because the filt
 are tuned for it. If the phone's encoder can't handle the requested size or bitrate,
 Media3 falls back to the closest setting it supports.
 
+Saving carries on when you leave Clarity or lock the phone. It runs in a foreground
+service (`ExportService`) with a notification that shows the progress and time left
+and has a Cancel button; a partial wake lock keeps the processor running with the
+screen off. When it finishes, fails or is stopped while you're away, a notification
+says so; tapping either notification opens Clarity, which shows the video being saved
+and the result, even if its screen had been closed. On Android 13 and later Clarity
+asks for permission to show notifications the first time you save; saving works
+without it, just with no notification.
+
+Android 15 and later allow 6 hours of this kind of background work a day. Opening
+Clarity resets that, so it only matters for very long AI saves left alone all that
+time; Clarity then stops cleanly and says why. Some phone makers' battery savers stop
+background work more aggressively than Android itself; if saving stops on such a
+phone, turn off battery optimisation for Clarity.
+
+## Privacy
+
+Everything stays on the phone.
+
+- Clarity has no internet access: it doesn't ask for Android's internet permission,
+  and its manifest removes it (and the network-status permission Media3 asks for), so
+  no library can add it. Android itself blocks it from reaching any network.
+- Videos are read, processed by the shaders and the AI model, encoded and saved on
+  the phone. The model ships inside the app; nothing is downloaded.
+- There is no sharing from Clarity. Saved copies go to `Movies/Clarity` on the phone.
+  **Play** opens one in a video player on the phone.
+- Clarity's own data is excluded from Android's cloud backup and from copying to a
+  new phone. (It keeps no settings or videos of its own beyond temporary files.)
+- Clarity can still receive a video that another app on the phone shares or opens
+  with it.
+
+Saved copies are ordinary videos in the phone's gallery, so other apps with access
+to the gallery can see them. A gallery app that backs up to the cloud only uploads
+that folder if you have turned on backup for it.
+
 ## Limits
 
 - Clarity makes soft, grainy or blocky footage easier to watch. It can't recreate
@@ -128,12 +163,12 @@ Media3 falls back to the closest setting it supports.
   evidence of what a blurry number plate said.
 - AI results look clean and hard-edged. On faces that can look airbrushed: skin
   smooths over and hair turns to flat strands.
-- AI saving is very slow (see above) and, like any export, only keeps going reliably
-  while the app is open. Keep it to short clips for now.
+- AI saving is very slow (see above), and it uses a lot of battery: plug the phone in
+  for long clips.
 - The preview can't show the AI on HDR video; the saved copy, converted to standard
   range first, uses it.
-- Exporting runs while the app is open. Leaving the app or locking the phone may stop
-  it.
+- If Android ends Clarity while it saves (for example when the phone restarts), that
+  save is lost and has to be started again; it can't resume half way.
 - Strong and Max settings make drastic changes, and they can look painterly: smooth
   areas flatten out and edges turn hard and dark, especially on faces.
 - The live preview of a 4K clip with all passes on may drop frames on older phones.
@@ -159,7 +194,9 @@ Or open the project in Android Studio and run the **clarity** configuration.
 | File | Purpose |
 | --- | --- |
 | `MainActivity.kt` | Screen: picker, preview player, controls, export card. |
-| `MainViewModel.kt` | Screen state; keeps the video, settings and a running export across rotation. |
+| `MainViewModel.kt` | Screen state; keeps the video and settings across rotation, and shows the save in progress. |
+| `ExportCenter.kt` | The save in progress or its result, for the whole app, so it outlives the screen. |
+| `ExportService.kt` | Foreground service that runs the save, with its notifications and wake lock. |
 | `EnhanceSettings.kt` | User settings, presets, slider-to-shader mapping, output size and bitrate. Plain Kotlin, unit tested. |
 | `ImageMetrics.kt` | Grain, blur and contrast measurements and Auto suggestions. Plain Kotlin, unit tested. |
 | `BlockGrid.kt` | Finds the grid of compression blocks or enlarged pixels. Plain Kotlin, unit tested. |
@@ -175,7 +212,7 @@ Or open the project in Android Studio and run the **clarity** configuration.
 
 ## Ideas for later
 
-- A foreground service so exports carry on in the background. AI exports need it most.
+- Resuming a save that Android ended part way, from the frames already done.
 - Faster AI saving: run the model on the phone's NPU where it has one, or skip
   frames that barely changed and reuse the last result.
 - A model trained for faces, used where faces are found, to avoid the airbrushed look.

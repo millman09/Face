@@ -1,23 +1,26 @@
 package com.example.clarity
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.format.DateUtils
 import android.util.Log
 import android.view.View
-import android.view.WindowManager
 import android.widget.TextView
 import android.widget.Toast
-import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -42,7 +45,6 @@ import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.launch
 import java.io.IOException
 import java.util.Locale
-import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 @OptIn(UnstableApi::class)
@@ -93,18 +95,10 @@ class MainActivity : AppCompatActivity() {
         if (uri != null) viewModel.openVideo(uri)
     }
 
-    private val confirmLeaveWhileExporting = object : OnBackPressedCallback(false) {
-        override fun handleOnBackPressed() {
-            MaterialAlertDialogBuilder(this@MainActivity)
-                .setTitle(R.string.stop_export_title)
-                .setMessage(R.string.stop_export_body)
-                .setNegativeButton(R.string.keep_going, null)
-                .setPositiveButton(R.string.stop_export_confirm) { _, _ ->
-                    viewModel.cancelExport()
-                    finish()
-                }
-                .show()
-        }
+    /** Saving shows its progress in a notification, which needs permission on Android 13+. */
+    private val askToNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        // Saving works either way; without permission it just has no notification.
+        viewModel.export()
     }
 
     private val playerListener = object : Player.Listener {
@@ -158,7 +152,6 @@ class MainActivity : AppCompatActivity() {
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
-        onBackPressedDispatcher.addCallback(this, confirmLeaveWhileExporting)
         setUpControls()
         zoom = PreviewZoom(binding.playerView, ::showZoom).also { it.attach() }
         viewModel.aiPreview.listener = ::onAiEvent
@@ -177,7 +170,15 @@ class MainActivity : AppCompatActivity() {
         handleIntent(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        ExportCenter.screenVisible = true
+        // A finished save shows here; its notification is no longer needed.
+        NotificationManagerCompat.from(this).cancel(ExportService.RESULT_ID)
+    }
+
     override fun onStop() {
+        ExportCenter.screenVisible = false
         releasePlayer(keepPosition = true)
         super.onStop()
     }
@@ -246,12 +247,18 @@ class MainActivity : AppCompatActivity() {
 
         controls.exportButton.setOnClickListener {
             player?.pause()
-            viewModel.export()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                viewModel.export()
+            }
         }
         controls.cancelButton.setOnClickListener { viewModel.cancelExport() }
         controls.dismissButton.setOnClickListener { viewModel.dismissExportResult() }
         controls.playButton.setOnClickListener { savedVideo()?.let(::playVideo) }
-        controls.shareButton.setOnClickListener { savedVideo()?.let(::shareVideo) }
     }
 
     private fun Slider.onUserChange(onChange: (Float) -> Unit) {
@@ -429,16 +436,7 @@ class MainActivity : AppCompatActivity() {
         renderAiStatus()
     }
 
-    /** "2.4 s", "35 min" or "2 h 10 min". */
-    private fun formatDuration(seconds: Double): String = when {
-        seconds < 10 -> getString(R.string.duration_seconds, String.format(Locale.getDefault(), "%.1f", seconds))
-        seconds < 60 -> getString(R.string.duration_seconds, seconds.roundToInt().toString())
-        seconds < 3600 -> getString(R.string.duration_minutes, ceil(seconds / 60).toInt())
-        else -> {
-            val minutes = ceil(seconds / 60).toInt()
-            getString(R.string.duration_hours, minutes / 60, minutes % 60)
-        }
-    }
+    private fun formatDuration(seconds: Double) = formatDuration(this, seconds)
 
     private fun showZoom(scale: Float) {
         binding.zoomBadge.isVisible = scale > 1.01f
@@ -474,7 +472,6 @@ class MainActivity : AppCompatActivity() {
         controls.cancelButton.isVisible = running
         controls.dismissButton.isVisible = !running
         controls.playButton.isVisible = export is ExportState.Done
-        controls.shareButton.isVisible = export is ExportState.Done
         controls.exportStatus.text = when (export) {
             is ExportState.Running -> export.secondsLeft?.let {
                 getString(R.string.exporting_left, export.percent, formatDuration(it.toDouble()))
@@ -486,6 +483,7 @@ class MainActivity : AppCompatActivity() {
             )
             is ExportState.Failed -> export.reason?.let { getString(R.string.export_failed_reason, it) }
                 ?: getString(R.string.export_failed)
+            ExportState.TimedOut -> getString(R.string.export_timed_out)
             ExportState.Idle -> ""
         }
         if (export is ExportState.Running) {
@@ -496,12 +494,6 @@ class MainActivity : AppCompatActivity() {
         controls.exportButton.isEnabled = canExport
         controls.exportNothingText.isVisible = state.settings.isNoOp && !running
         controls.changeVideoButton.isEnabled = !running
-        confirmLeaveWhileExporting.isEnabled = running
-        if (running) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        } else {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
     }
 
     private fun ensurePlayer(video: Uri, shape: PreviewShape) {
@@ -582,14 +574,6 @@ class MainActivity : AppCompatActivity() {
         } catch (e: ActivityNotFoundException) {
             Toast.makeText(this, R.string.no_player, Toast.LENGTH_LONG).show()
         }
-    }
-
-    private fun shareVideo(video: SavedVideo) {
-        val send = Intent(Intent.ACTION_SEND)
-            .setType("video/mp4")
-            .putExtra(Intent.EXTRA_STREAM, video.uri)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        startActivity(Intent.createChooser(send, getString(R.string.share)))
     }
 
     private fun grainText(grain: VideoAnalysis.Grain) = when (grain) {

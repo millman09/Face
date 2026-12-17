@@ -2,7 +2,6 @@ package com.example.clarity
 
 import android.app.Application
 import android.net.Uri
-import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -11,7 +10,6 @@ import com.example.clarity.effects.HALF_SPLIT
 import com.example.clarity.effects.LiveParams
 import com.example.clarity.effects.NO_SPLIT
 import com.example.clarity.effects.SHOW_ORIGINAL
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,6 +29,8 @@ sealed interface ExportState {
     data class Running(val percent: Int, val secondsLeft: Long? = null) : ExportState
     data class Done(val video: SavedVideo) : ExportState
     data class Failed(val reason: String?) : ExportState
+    /** Stopped by Android's daily limit on long background work (Android 15+). */
+    data object TimedOut : ExportState
 }
 
 data class UiState(
@@ -61,13 +61,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var playbackPositionMs: Long = 0L
     var playWhenReady: Boolean = true
 
-    private val exporter = VideoExporter(application)
     private var loadJob: Job? = null
-    private var exportJob: Job? = null
+
+    init {
+        // Saving carries on without the screen. If it was closed while saving, show
+        // that video again, with the settings being saved, so progress or the result
+        // has somewhere to appear.
+        ExportCenter.task.value?.let { restore(it.request) }
+        viewModelScope.launch {
+            ExportCenter.task.collect { task ->
+                _state.update { it.copy(export = task?.state ?: ExportState.Idle) }
+            }
+        }
+    }
 
     fun openVideo(uri: Uri) {
-        if (_state.value.export is ExportState.Running) return
-        loadJob?.cancel()
+        if (ExportCenter.isRunning) return
+        // A new video replaces the last save's result.
+        ExportCenter.dismiss()
         playbackPositionMs = 0L
         playWhenReady = true
         _state.update {
@@ -81,9 +92,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 it.settings.copy(deblock = 0f, blocks = null),
             )
         }
+        load(uri, knownInfo = null)
+    }
+
+    private fun restore(request: ExportRequest) {
+        playWhenReady = false
+        _state.update {
+            UiState(
+                video = request.source,
+                info = request.info,
+                loading = true,
+                preset = null,
+                compare = it.compare,
+                export = ExportCenter.task.value?.state ?: ExportState.Idle,
+            ).withSettings(request.settings)
+        }
+        // The facts are known already; the measurements are only for show here.
+        load(request.source, knownInfo = request.info)
+    }
+
+    private fun load(uri: Uri, knownInfo: VideoInfo?) {
+        loadJob?.cancel()
         val app = getApplication<Application>()
         loadJob = viewModelScope.launch {
-            val info = try {
+            val info = knownInfo ?: try {
                 withContext(Dispatchers.IO) { VideoAnalyzer.probe(app, uri) }
             } catch (e: IOException) {
                 Log.w(TAG, "Couldn't read $uri", e)
@@ -155,50 +187,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(compare = mode) }
     }
 
+    /** Saves a clear copy in the background; see [ExportService]. */
     fun export() {
         val current = _state.value
         val uri = current.video ?: return
         val info = current.info ?: return
-        if (current.export is ExportState.Running || current.settings.isNoOp) return
-        val settings = current.settings.rounded()
-        _state.update { it.copy(export = ExportState.Running(0)) }
-        val started = SystemClock.elapsedRealtime()
-        exportJob = viewModelScope.launch {
-            val result = try {
-                val saved = exporter.export(uri, info, settings) { percent ->
-                    val running = ExportState.Running(percent, secondsLeft(started, percent))
-                    _state.update { s ->
-                        if (s.export is ExportState.Running) s.copy(export = running) else s
-                    }
-                }
-                ExportState.Done(saved)
-            } catch (e: CancellationException) {
-                _state.update { it.copy(export = ExportState.Idle) }
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Export failed", e)
-                ExportState.Failed(e.message)
-            }
-            _state.update { it.copy(export = result) }
-        }
+        if (ExportCenter.isRunning || current.settings.isNoOp) return
+        ExportCenter.start(getApplication(), ExportRequest(uri, info, current.settings.rounded()))
     }
 
-    fun cancelExport() {
-        exportJob?.cancel()
-        exportJob = null
-        _state.update { it.copy(export = ExportState.Idle) }
-    }
+    fun cancelExport() = ExportCenter.cancel()
 
-    fun dismissExportResult() {
-        _state.update { if (it.export is ExportState.Running) it else it.copy(export = ExportState.Idle) }
-    }
-
-    /** Time left, judged from the pace so far; null until a few seconds and percent in. */
-    private fun secondsLeft(started: Long, percent: Int): Long? {
-        val elapsed = (SystemClock.elapsedRealtime() - started) / 1000.0
-        if (percent < MIN_PERCENT_FOR_ESTIMATE || elapsed < MIN_SECONDS_FOR_ESTIMATE || percent >= 100) return null
-        return (elapsed * (100 - percent) / percent).toLong()
-    }
+    fun dismissExportResult() = ExportCenter.dismiss()
 
     private fun editSettings(change: (EnhanceSettings) -> EnhanceSettings) {
         _state.update { current -> current.copy(preset = null).withSettings(change(current.settings)) }
@@ -217,7 +217,5 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private companion object {
         const val TAG = "Clarity"
-        const val MIN_PERCENT_FOR_ESTIMATE = 2
-        const val MIN_SECONDS_FOR_ESTIMATE = 5.0
     }
 }

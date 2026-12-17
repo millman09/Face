@@ -63,6 +63,9 @@ class VideoExporter(context: Context) {
         onProgress: (Int) -> Unit,
     ): SavedVideo = coroutineScope {
         val dir = File(context.cacheDir, "export").apply { mkdirs() }
+        // Only one save runs at a time, so anything here is left from one that Android
+        // ended part way.
+        withContext(Dispatchers.IO) { dir.listFiles()?.forEach { it.delete() } }
         val output = File(dir, "clarity-${System.currentTimeMillis()}.mp4")
         try {
             val transformer = buildTransformer(info, settings)

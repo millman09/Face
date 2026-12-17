@@ -4,6 +4,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
@@ -285,8 +286,10 @@ data class VideoAnalysis(
         var denoise = ((noiseSigma - 2.5) / 9.0).coerceIn(0.0, 0.8)
         // The blur was measured at the original size. Upscaling spreads every edge over
         // more pixels, so the result needs more sharpening than the source suggests.
-        val upscaleBoost = 0.25 * (upscale.factor - 1.0)
-        var sharpen = (0.25 + (blurScore - 0.30) * 2.5 + upscaleBoost).coerceIn(0.2, 1.0)
+        val upscaleBoost = 0.15 * (upscale.factor - 1.0)
+        // Auto stops short of the drastic top of the slider, which suits faces badly;
+        // the Strong and Max presets go further.
+        var sharpen = (0.30 + (blurScore - 0.30) * 2.0 + upscaleBoost).coerceIn(0.25, MAX_AUTO_SHARPEN)
         // Sharpening also sharpens grain, so hold back on very grainy footage.
         if (noiseSigma > 6.0) sharpen *= 0.8
         val clarity = (0.15 + (50.0 - contrast) / 100.0).coerceIn(0.1, 0.45)
@@ -296,8 +299,18 @@ data class VideoAnalysis(
             BlockKind.COMPRESSION -> ((blocks.strength - 1.2) / 1.5).coerceIn(0.35, 1.0)
             BlockKind.PIXELS -> 1.0
         }
-        // Sharpening would bring back the block edges that smoothing just removed.
-        if (blocks != null) sharpen = min(sharpen, MAX_SHARPEN_WHEN_BLOCKY)
+        when (blocks?.kind) {
+            null -> {}
+            // Hard sharpening would bring back the block edges that smoothing removed.
+            BlockKind.COMPRESSION -> sharpen = min(sharpen, MAX_SHARPEN_WHEN_COMPRESSED)
+            // Smoothed-out pixels are soft: each edge is as wide as a pixel was.
+            BlockKind.PIXELS -> sharpen = max(sharpen, MIN_SHARPEN_WHEN_ENLARGED)
+        }
+        val reach = when (blocks?.kind) {
+            BlockKind.PIXELS -> max(1.0, blocks.size / 2.0)
+            // Softer video has wider blur, so sharpening has to look further.
+            else -> 1.0 + MAX_EXTRA_REACH * ((blurScore - 0.45) / 0.20).coerceIn(0.0, 1.0)
+        }
         // Heavy compression also leaves faint checks and ripples inside the blocks,
         // which the noise filter evens out. The grain measurement doesn't see them.
         if (blocks?.kind == BlockKind.COMPRESSION) denoise = max(denoise, MIN_DENOISE_WHEN_COMPRESSED)
@@ -308,11 +321,15 @@ data class VideoAnalysis(
             upscale = upscale,
             deblock = deblock.toFloat(),
             blocks = blocks,
+            reach = ((reach * 100).roundToInt() / 100.0).toFloat(),
         ).rounded()
     }
 
     companion object {
-        private const val MAX_SHARPEN_WHEN_BLOCKY = 0.35
+        private const val MAX_SHARPEN_WHEN_COMPRESSED = 0.5
+        private const val MIN_SHARPEN_WHEN_ENLARGED = 0.6
+        private const val MAX_EXTRA_REACH = 0.5
+        private const val MAX_AUTO_SHARPEN = 0.75
         private const val MIN_DENOISE_WHEN_COMPRESSED = 0.3
 
         /**

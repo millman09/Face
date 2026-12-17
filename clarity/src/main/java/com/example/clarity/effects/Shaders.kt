@@ -201,20 +201,84 @@ void main() {
 """
 
     /**
+     * Smooths along edges, never across them, so the stair steps of diagonal edges in
+     * low-resolution video turn into clean lines before sharpening makes them crisp.
+     *
+     * Finds the edge direction from the brightness gradient and averages a few pixels
+     * along it. Flat areas and texture without a clear direction are left alone.
+     */
+    const val EDGE_SMOOTH = COMMON + """
+uniform vec2 uTexelSize;
+uniform float uRadius;
+uniform float uStrength;
+
+float lumaAt(vec2 offsetPixels) {
+  return luma(texture2D(uTexSampler, vTexSamplingCoord + offsetPixels * uTexelSize).rgb);
+}
+
+vec3 colorAt(vec2 offsetPixels) {
+  return texture2D(uTexSampler, vTexSamplingCoord + offsetPixels * uTexelSize).rgb;
+}
+
+void main() {
+  vec4 color = texture2D(uTexSampler, vTexSamplingCoord);
+  if (uStrength <= 0.0 || vTexSamplingCoord.x < uSplit) {
+    gl_FragColor = color;
+    return;
+  }
+  float r = uRadius;
+  float n = lumaAt(vec2(0.0, -r));
+  float s = lumaAt(vec2(0.0, r));
+  float e = lumaAt(vec2(r, 0.0));
+  float w = lumaAt(vec2(-r, 0.0));
+  float ne = lumaAt(vec2(r, -r));
+  float nw = lumaAt(vec2(-r, -r));
+  float se = lumaAt(vec2(r, r));
+  float sw = lumaAt(vec2(-r, r));
+  // Sobel gradient, as brightness change per pixel.
+  vec2 gradient = vec2(
+      (ne + 2.0 * e + se) - (nw + 2.0 * w + sw),
+      (sw + 2.0 * s + se) - (nw + 2.0 * n + ne)) / (8.0 * r);
+  float strength = length(gradient);
+  if (strength < 0.002) {
+    gl_FragColor = color;
+    return;
+  }
+  vec2 along = vec2(-gradient.y, gradient.x) / strength;
+  vec3 smoothed = (2.0 * color.rgb
+      + colorAt(along * 0.8 * r) + colorAt(-along * 0.8 * r)
+      + 0.5 * (colorAt(along * 1.8 * r) + colorAt(-along * 1.8 * r))) / 5.0;
+  // Only along clear edges: from about 2 levels of 255 per pixel, fully from 8.
+  float weight = uStrength * smoothstep(0.008, 0.03, strength);
+  gl_FragColor = vec4(mix(color.rgb, smoothed, weight), color.a);
+}
+"""
+
+    /**
      * Sharpening and local contrast ("clarity"), applied to brightness only so colours
-     * do not fringe.
+     * do not fringe. Three parts, each scaled by its own uniform:
      *
-     * Sharpen is an unsharp mask over a 3 x 3 neighbourhood whose reach grows with the
-     * upscale factor. Tiny differences (grain) are ignored, and the result may only
-     * overshoot the neighbourhood's darkest and brightest values by a little, which
-     * stops the bright and dark outlines of over-sharpened video.
+     * - Crisp edges: a blurred edge is a slope between a dark and a bright side. Pixels
+     *   on the upper shoulder of the slope are pushed towards the brightest value
+     *   nearby and pixels on the lower shoulder towards the darkest, which steepens the
+     *   slope into a hard edge. Values never leave the local range, so this makes no
+     *   halos however strong it is. Only clear edges are steepened, so smooth shading
+     *   and faint grain are left alone.
+     * - Detail: an unsharp mask at two scales, the finest and twice as wide, for
+     *   texture. Tiny differences (grain) are ignored, and the result may only overshoot
+     *   the neighbourhood's darkest and brightest values by `uOvershoot`.
+     * - Clarity: compares each pixel with a wide neighbourhood and pushes it away from
+     *   that average, mostly in the midtones, which lifts hazy, flat-looking footage.
      *
-     * Clarity compares each pixel with a wide neighbourhood and pushes it away from that
-     * average, mostly in the midtones, which lifts hazy, flat-looking footage.
+     * The reach of all of these grows with `uRadius`: the upscale factor times how wide
+     * the blur in the video is.
      */
     const val SHARPEN = COMMON + """
 uniform vec2 uTexelSize;
 uniform float uAmount;
+uniform float uMedium;
+uniform float uCrisp;
+uniform float uEdgeFloor;
 uniform float uClarity;
 uniform float uRadius;
 uniform float uCoring;
@@ -247,8 +311,9 @@ void main() {
   float y = luma(color.rgb);
   float result = y;
 
-  if (uAmount > 0.0) {
+  if (uAmount > 0.0 || uCrisp > 0.0) {
     float r = uRadius;
+    // The 3 x 3 neighbourhood at the reach...
     float n = lumaAt(vec2(0.0, -r));
     float s = lumaAt(vec2(0.0, r));
     float e = lumaAt(vec2(r, 0.0));
@@ -257,17 +322,43 @@ void main() {
     float nw = lumaAt(vec2(-r, -r));
     float se = lumaAt(vec2(r, r));
     float sw = lumaAt(vec2(-r, r));
-    float blurred = (4.0 * y + 2.0 * (n + s + e + w) + (ne + nw + se + sw)) / 16.0;
+    float near = (4.0 * y + 2.0 * (n + s + e + w) + (ne + nw + se + sw)) / 16.0;
     float lo = min(y, min(min(min(n, s), min(e, w)), min(min(ne, nw), min(se, sw))));
     float hi = max(y, max(max(max(n, s), max(e, w)), max(max(ne, nw), max(se, sw))));
-    float detail = y - blurred;
-    detail = sign(detail) * max(abs(detail) - uCoring, 0.0);
-    result = clamp(y + uAmount * detail, lo - uOvershoot, hi + uOvershoot);
+    // ...and a ring at twice the reach.
+    float r2 = 2.0 * r;
+    float d2 = r2 * 0.7071;
+    float a0 = lumaAt(vec2(r2, 0.0));
+    float a1 = lumaAt(vec2(-r2, 0.0));
+    float a2 = lumaAt(vec2(0.0, r2));
+    float a3 = lumaAt(vec2(0.0, -r2));
+    float a4 = lumaAt(vec2(d2, d2));
+    float a5 = lumaAt(vec2(-d2, d2));
+    float a6 = lumaAt(vec2(d2, -d2));
+    float a7 = lumaAt(vec2(-d2, -d2));
+    float far = 0.5 * near + (a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7) / 16.0;
+    lo = min(lo, min(min(min(a0, a1), min(a2, a3)), min(min(a4, a5), min(a6, a7))));
+    hi = max(hi, max(max(max(a0, a1), max(a2, a3)), max(max(a4, a5), max(a6, a7))));
+
+    if (uCrisp > 0.0) {
+      float range = hi - lo;
+      // Which shoulder of an edge this pixel is on, and how far up it.
+      float side = clamp(4.0 * (y - far) / (range + 0.01), -1.0, 1.0);
+      float edge = smoothstep(uEdgeFloor, 2.5 * uEdgeFloor, range);
+      float push = uCrisp * edge * abs(side);
+      result = side > 0.0 ? mix(y, hi, push) : mix(y, lo, push);
+    }
+    float fine = y - near;
+    fine = sign(fine) * max(abs(fine) - uCoring, 0.0);
+    float medium = near - far;
+    medium = sign(medium) * max(abs(medium) - 0.5 * uCoring, 0.0);
+    result += uAmount * fine + uMedium * medium;
+    result = clamp(result, lo - uOvershoot, hi + uOvershoot);
   }
 
   if (uClarity > 0.0) {
     float wide = (2.0 * y + ring(3.0 * uRadius) + 0.75 * ring(6.0 * uRadius)) / 16.0;
-    float localContrast = clamp(y - wide, -0.15, 0.15);
+    float localContrast = clamp(y - wide, -0.25, 0.25);
     float midtones = 4.0 * y * (1.0 - y);
     result += uClarity * localContrast * midtones;
   }

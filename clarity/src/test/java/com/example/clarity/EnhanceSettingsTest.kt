@@ -112,6 +112,47 @@ class EnhanceSettingsTest {
     }
 
     @Test
+    fun sharpen_isGentleAtTheLowEndAndDrasticAtTheTop() {
+        val gentle = EnhanceSettings(sharpen = 0.15f)
+        assertEquals(0f, gentle.sharpenShader.crisp)
+        assertEquals(0f, gentle.edgeSmoothShader.strength)
+        assertTrue(gentle.sharpenShader.amount < 0.25f)
+        val max = EnhanceSettings(sharpen = 1f).sharpenShader
+        assertEquals(1f, max.crisp)
+        assertEquals(2.5f, max.amount, 1e-6f)
+        assertEquals(1.5f, max.medium, 1e-6f)
+        assertTrue(max.overshoot >= 0.05f)
+        // Each step up the slider does more than the last.
+        val steps = (0..10).map { EnhanceSettings(sharpen = it / 10f).sharpenShader.amount }
+        steps.zipWithNext().zipWithNext().forEach { (a, b) ->
+            assertTrue(b.second - b.first >= a.second - a.first - 1e-6f)
+        }
+    }
+
+    @Test
+    fun edgeSmoothing_followsEdgeSteepening() {
+        val settings = EnhanceSettings(sharpen = 0.6f, upscale = Upscale.X2, reach = 1.5f)
+        assertEquals(settings.sharpenShader.crisp, settings.edgeSmoothShader.strength)
+        assertEquals(settings.sharpenShader.radius, settings.edgeSmoothShader.radius)
+    }
+
+    @Test
+    fun sharpen_reachesFurtherForWideBlur() {
+        assertEquals(3f, EnhanceSettings(sharpen = 0.5f, upscale = Upscale.X2, reach = 1.5f).sharpenShader.radius)
+    }
+
+    @Test
+    fun clarity_growsFasterAtTheTop() {
+        assertEquals(1.5f, EnhanceSettings(clarity = 1f).sharpenShader.clarity, 1e-6f)
+        assertTrue(EnhanceSettings(clarity = 0.3f).sharpenShader.clarity < 0.3f)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun reachBelowOneIsRejected() {
+        EnhanceSettings(reach = 0.5f)
+    }
+
+    @Test
     fun presets_keepChosenUpscale() {
         val start = EnhanceSettings(upscale = Upscale.X1_5)
         val strong = Preset.STRONG.applyTo(start)
@@ -129,7 +170,7 @@ class EnhanceSettingsTest {
 
     @Test
     fun presets_growStronger() {
-        val presets = listOf(Preset.GENTLE, Preset.STANDARD, Preset.STRONG)
+        val presets = listOf(Preset.GENTLE, Preset.STANDARD, Preset.STRONG, Preset.MAX)
         presets.zipWithNext().forEach { (weaker, stronger) ->
             assertTrue(stronger.denoise > weaker.denoise)
             assertTrue(stronger.sharpen > weaker.sharpen)

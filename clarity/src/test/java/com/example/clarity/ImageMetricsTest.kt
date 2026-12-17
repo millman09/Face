@@ -95,7 +95,8 @@ class ImageMetricsTest {
         assertEquals(VideoAnalysis.Softness.SHARP, analysis.softness)
         val settings = analysis.suggestedSettings()
         assertEquals(0f, settings.denoise)
-        assertTrue(settings.sharpen <= 0.25f)
+        assertTrue(settings.sharpen <= 0.35f)
+        assertEquals(1f, settings.reach)
         assertEquals(Upscale.OFF, settings.upscale)
     }
 
@@ -155,9 +156,9 @@ class ImageMetricsTest {
         val settings = analysis.suggestedSettings()
         assertEquals(blocks, settings.blocks)
         assertTrue(settings.deblock >= 0.8f)
-        // Sharpening would bring the block edges back.
-        assertTrue(settings.sharpen <= 0.35f)
-        assertTrue(analysis.copy(blocks = null).suggestedSettings().sharpen > 0.5f)
+        // Hard sharpening would bring the block edges back.
+        assertTrue(settings.sharpen <= 0.5f)
+        assertTrue(analysis.copy(blocks = null).suggestedSettings().sharpen > 0.6f)
         // The faint patterns inside compression blocks need evening out too.
         assertTrue(settings.denoise >= 0.3f)
     }
@@ -185,7 +186,25 @@ class ImageMetricsTest {
             contrast = 45.0,
             blocks = BlockGrid(4, 0, 0, BlockKind.PIXELS, strength = 7.0),
         )
-        assertEquals(1f, analysis.suggestedSettings().deblock)
+        val settings = analysis.suggestedSettings()
+        assertEquals(1f, settings.deblock)
+        // Smoothed pixels leave edges 4 pixels wide: sharpen firmly, reaching that far.
+        assertTrue(settings.sharpen >= 0.6f)
+        assertEquals(2f, settings.reach)
+    }
+
+    @Test
+    fun analysis_softerVideoIsSharpenedHarderAndWider() {
+        fun settingsFor(blur: Double) =
+            VideoAnalysis(PixelSize(1920, 1080), noiseSigma = 1.0, blurScore = blur, contrast = 50.0).suggestedSettings()
+        val slightlySoft = settingsFor(0.40)
+        val veryBlurry = settingsFor(0.65)
+        assertTrue(veryBlurry.sharpen > slightlySoft.sharpen)
+        assertEquals(1f, slightlySoft.reach)
+        assertEquals(1.5f, veryBlurry.reach)
+        // Auto leaves the drastic end of the slider to the Strong and Max presets.
+        assertEquals(0.75f, veryBlurry.sharpen)
+        assertTrue(Preset.MAX.sharpen > veryBlurry.sharpen)
     }
 
     @Test

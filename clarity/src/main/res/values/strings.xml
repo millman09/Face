@@ -44,6 +44,7 @@
     <string name="preset_gentle">Gentle</string>
     <string name="preset_standard">Standard</string>
     <string name="preset_strong">Strong</string>
+    <string name="preset_max">Max</string>
     <string name="deblock_label">Smooth blocks</string>
     <string name="denoise_label">Reduce grain</string>
     <string name="sharpen_label">Sharpen</string>

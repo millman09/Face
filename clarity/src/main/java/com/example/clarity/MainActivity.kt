@@ -148,6 +148,7 @@ class MainActivity : AppCompatActivity() {
         controls.chipGentle.setOnClickListener { viewModel.choosePreset(Preset.GENTLE) }
         controls.chipStandard.setOnClickListener { viewModel.choosePreset(Preset.STANDARD) }
         controls.chipStrong.setOnClickListener { viewModel.choosePreset(Preset.STRONG) }
+        controls.chipMax.setOnClickListener { viewModel.choosePreset(Preset.MAX) }
 
         controls.deblockSlider.onUserChange(viewModel::setDeblock)
         controls.denoiseSlider.onUserChange(viewModel::setDenoise)
@@ -283,6 +284,7 @@ class MainActivity : AppCompatActivity() {
             Preset.GENTLE -> controls.presetChips.check(R.id.chipGentle)
             Preset.STANDARD -> controls.presetChips.check(R.id.chipStandard)
             Preset.STRONG -> controls.presetChips.check(R.id.chipStrong)
+            Preset.MAX -> controls.presetChips.check(R.id.chipMax)
             null -> controls.presetChips.clearCheck()
         }
         showStrength(controls.deblockSlider, controls.deblockValue, settings.deblock)

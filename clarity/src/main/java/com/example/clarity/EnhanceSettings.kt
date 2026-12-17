@@ -28,12 +28,18 @@ data class EnhanceSettings(
     val deblock: Float = 0f,
     /** Where the blocks are, as measured. Null if the analysis found none. */
     val blocks: BlockGrid? = null,
+    /**
+     * How wide the blur in the video is, as a multiple of the narrowest (1). Sharpening
+     * reaches this much further. Measured, not set by the user.
+     */
+    val reach: Float = 1f,
 ) {
     init {
         require(denoise in 0f..1f) { "denoise must be in 0..1, was $denoise" }
         require(sharpen in 0f..1f) { "sharpen must be in 0..1, was $sharpen" }
         require(clarity in 0f..1f) { "clarity must be in 0..1, was $clarity" }
         require(deblock in 0f..1f) { "deblock must be in 0..1, was $deblock" }
+        require(reach >= 1f) { "reach must be at least 1, was $reach" }
     }
 
     /** True when the exported video would look the same as the original. */
@@ -86,20 +92,44 @@ data class EnhanceSettings(
             )
         }
 
-    /** Values for the sharpen and local-contrast shader. */
+    /**
+     * How strongly blurred edges are steepened into hard ones, 0..1. Starts above the
+     * gentlest sharpening and reaches full strength at the top of the slider.
+     */
+    private val crisp: Float
+        get() = ((sharpen - CRISP_START) / (1f - CRISP_START)).coerceIn(0f, 1f)
+
+    /** How far, in pixels of the output, the sharpening passes look. */
+    private val sharpenRadius: Float
+        // Upscaling and wide blur both spread each edge over more pixels.
+        get() = upscale.factor * reach
+
+    /** Values for the pass that smooths along edges before they are sharpened. */
+    val edgeSmoothShader: EdgeSmoothShaderValues
+        get() = EdgeSmoothShaderValues(strength = crisp, radius = sharpenRadius)
+
+    /**
+     * Values for the sharpen and local-contrast shader. The sliders are gentle at the
+     * low end and grow quickly towards the top, so 100% makes drastic changes.
+     */
     val sharpenShader: SharpenShaderValues
         get() = SharpenShaderValues(
-            amount = 1.8f * sharpen,
-            clarity = 0.6f * clarity,
-            // After upscaling, blur spans more pixels, so look further for edges.
-            radius = upscale.factor,
+            amount = 1.2f * sharpen + 1.3f * sharpen * sharpen,
+            medium = 1.5f * sharpen * sharpen,
+            crisp = crisp,
+            // Only edges with at least this much contrast (0..1) are steepened, so
+            // shading and grain stay as they are.
+            edgeFloor = 0.04f,
+            clarity = 0.6f * clarity + 0.9f * clarity * clarity,
+            radius = sharpenRadius,
             // Ignore differences smaller than this so sharpening does not bring back
             // the grain the denoiser removed. About one 8-bit step, more when the
             // user asked for heavy denoising.
             coring = 0.003f + 0.004f * denoise,
-            // Allow edges to overshoot their neighbours by this much. A little crispness
-            // without the bright and dark outlines of over-sharpened video.
-            overshoot = 0.015f,
+            // Allow edges to overshoot their neighbours by this much: a little at first,
+            // to avoid the bright and dark outlines of over-sharpened video, more at
+            // the top of the slider.
+            overshoot = 0.015f + 0.035f * sharpen * sharpen,
         )
 
     /** Rounds each strength to the nearest whole percent, as shown on the sliders. */
@@ -112,6 +142,8 @@ data class EnhanceSettings(
 
     companion object {
         val OFF = EnhanceSettings()
+
+        private const val CRISP_START = 0.15f
 
         private fun roundPercent(value: Float) = (value * 100f).roundToInt() / 100f
     }
@@ -132,8 +164,13 @@ data class DeblockShaderValues(
 
 data class DenoiseShaderValues(val strength: Float, val rangeFactor: Float, val spatialFactor: Float)
 
+data class EdgeSmoothShaderValues(val strength: Float, val radius: Float)
+
 data class SharpenShaderValues(
     val amount: Float,
+    val medium: Float,
+    val crisp: Float,
+    val edgeFloor: Float,
     val clarity: Float,
     val radius: Float,
     val coring: Float,
@@ -141,14 +178,17 @@ data class SharpenShaderValues(
 )
 
 /**
- * Ready-made strengths. [AUTO] uses values measured from the video itself. Blocks are
- * only smoothed when the analysis found some.
+ * Ready-made strengths. [AUTO] uses values measured from the video itself; [MAX] turns
+ * everything up for the most drastic change. Blocks are only smoothed when the analysis
+ * found some.
  */
 enum class Preset(val denoise: Float, val sharpen: Float, val clarity: Float, val deblock: Float) {
     AUTO(0f, 0f, 0f, 0f),
-    GENTLE(0.20f, 0.35f, 0.15f, 0.40f),
-    STANDARD(0.35f, 0.60f, 0.30f, 0.65f),
-    STRONG(0.55f, 0.90f, 0.45f, 0.90f);
+    // Grain reduction rises only a little: it softens what sharpening brings out.
+    GENTLE(0.20f, 0.40f, 0.15f, 0.40f),
+    STANDARD(0.30f, 0.60f, 0.30f, 0.65f),
+    STRONG(0.35f, 0.85f, 0.45f, 0.90f),
+    MAX(0.40f, 1.00f, 0.65f, 1.00f);
 
     /** Applies this preset's strengths and keeps the chosen upscale. */
     fun applyTo(settings: EnhanceSettings): EnhanceSettings = settings.copy(

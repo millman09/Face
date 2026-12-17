@@ -71,9 +71,9 @@ data class PreviewShape(val upscale: Upscale, val deblock: Boolean) {
 object EnhancePipeline {
 
     /**
-     * Effects for the live preview, laid out as [PreviewShape] says. Denoise and sharpen
-     * are always present (at zero strength they pass frames through), so strengths can
-     * change while playing.
+     * Effects for the live preview, laid out as [PreviewShape] says. Denoise, edge
+     * smoothing and sharpen are always present (at zero strength they pass frames
+     * through), so strengths can change while playing.
      */
     fun preview(params: LiveParams): List<Effect> {
         val shape = PreviewShape.of(params.settings)
@@ -82,6 +82,7 @@ object EnhancePipeline {
             if (shape.deblock) add(DeblockEffect(params))
             add(DenoiseEffect(params))
             if (upscale != Upscale.OFF) add(UpscaleEffect(upscale.factor, params))
+            add(EdgeSmoothEffect(params))
             add(SharpenEffect(params))
         }
     }
@@ -93,6 +94,7 @@ object EnhancePipeline {
             if (settings.deblock > 0f) add(DeblockEffect(params))
             if (settings.denoise > 0f) add(DenoiseEffect(params))
             if (settings.upscale != Upscale.OFF) add(UpscaleEffect(settings.upscale.factor, params))
+            if (settings.edgeSmoothShader.strength > 0f) add(EdgeSmoothEffect(params))
             if (settings.sharpen > 0f || settings.clarity > 0f) add(SharpenEffect(params))
         }
     }
@@ -114,6 +116,12 @@ class DenoiseEffect(private val params: ParamSource) : GlEffect {
 class UpscaleEffect(private val factor: Float, private val params: ParamSource) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
         UpscaleProgram(useHdr, factor, params)
+}
+
+@OptIn(UnstableApi::class)
+class EdgeSmoothEffect(private val params: ParamSource) : GlEffect {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
+        EdgeSmoothProgram(useHdr, params)
 }
 
 @OptIn(UnstableApi::class)
@@ -248,6 +256,20 @@ internal class UpscaleProgram(
 }
 
 @OptIn(UnstableApi::class)
+internal class EdgeSmoothProgram(
+    useHdr: Boolean,
+    private val params: ParamSource,
+) : FragmentShaderProgram(useHdr, Shaders.EDGE_SMOOTH) {
+    override fun setUniforms(program: GlProgram) {
+        val values = params.settings.edgeSmoothShader
+        program.setFloatsUniform("uTexelSize", texelSize())
+        program.setFloatUniform("uRadius", values.radius)
+        program.setFloatUniform("uStrength", values.strength)
+        program.setFloatUniform("uSplit", params.split)
+    }
+}
+
+@OptIn(UnstableApi::class)
 internal class SharpenProgram(
     useHdr: Boolean,
     private val params: ParamSource,
@@ -256,6 +278,9 @@ internal class SharpenProgram(
         val values = params.settings.sharpenShader
         program.setFloatsUniform("uTexelSize", texelSize())
         program.setFloatUniform("uAmount", values.amount)
+        program.setFloatUniform("uMedium", values.medium)
+        program.setFloatUniform("uCrisp", values.crisp)
+        program.setFloatUniform("uEdgeFloor", values.edgeFloor)
         program.setFloatUniform("uClarity", values.clarity)
         program.setFloatUniform("uRadius", values.radius)
         program.setFloatUniform("uCoring", values.coring)

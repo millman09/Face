@@ -1,0 +1,114 @@
+package com.example.clarity
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class EnhanceSettingsTest {
+
+    @Test
+    fun upscaledSize_doublesSmallVideo() {
+        assertEquals(PixelSize(2560, 1440), upscaledSize(PixelSize(1280, 720), 2f))
+        assertEquals(PixelSize(1280, 720), upscaledSize(PixelSize(640, 360), 2f))
+    }
+
+    @Test
+    fun upscaledSize_roundsToEvenNumbers() {
+        // 853.5 x 1.5 = 1279.5 rounds to 1280; 361 x 2 = 722 stays even.
+        assertEquals(PixelSize(1280, 720), upscaledSize(PixelSize(853, 480), 1.5f))
+        assertEquals(PixelSize(1282, 722), upscaledSize(PixelSize(641, 361), 2f))
+    }
+
+    @Test
+    fun upscaledSize_stopsAt4k() {
+        assertEquals(PixelSize(3840, 2160), upscaledSize(PixelSize(1920, 1080), 2f))
+        // Portrait video is limited the same way.
+        assertEquals(PixelSize(2160, 3840), upscaledSize(PixelSize(1080, 1920), 2f))
+        // Already 4K: unchanged.
+        assertEquals(PixelSize(3840, 2160), upscaledSize(PixelSize(3840, 2160), 1.5f))
+    }
+
+    @Test
+    fun upscaledSize_neverShrinksLargeVideo() {
+        assertEquals(PixelSize(7680, 4320), upscaledSize(PixelSize(7680, 4320), 2f))
+        assertEquals(PixelSize(1920, 1080), upscaledSize(PixelSize(1920, 1080), 1f))
+    }
+
+    @Test
+    fun upscaledSize_keepsAspectRatioWhenCapped() {
+        val out = upscaledSize(PixelSize(1440, 1080), 2f)
+        assertEquals(2160, out.height)
+        assertEquals(2880, out.width)
+    }
+
+    @Test
+    fun noOp_onlyWhenEverythingIsOff() {
+        assertTrue(EnhanceSettings.OFF.isNoOp)
+        assertFalse(EnhanceSettings(denoise = 0.01f).isNoOp)
+        assertFalse(EnhanceSettings(upscale = Upscale.X2).isNoOp)
+    }
+
+    @Test
+    fun denoiseOff_passesFramesThrough() {
+        val values = EnhanceSettings(denoise = 0f).denoiseShader
+        assertEquals(0f, values.strength)
+        assertEquals(0f, values.rangeFactor)
+    }
+
+    @Test
+    fun denoise_smoothsMoreAsStrengthRises() {
+        val light = EnhanceSettings(denoise = 0.2f).denoiseShader
+        val heavy = EnhanceSettings(denoise = 0.8f).denoiseShader
+        // A smaller factor tolerates larger colour differences, so averages more grain.
+        assertTrue(heavy.rangeFactor < light.rangeFactor)
+        assertTrue(heavy.spatialFactor < light.spatialFactor)
+    }
+
+    @Test
+    fun sharpen_reachGrowsWithUpscale() {
+        assertEquals(1f, EnhanceSettings(sharpen = 0.5f).sharpenShader.radius)
+        assertEquals(2f, EnhanceSettings(sharpen = 0.5f, upscale = Upscale.X2).sharpenShader.radius)
+    }
+
+    @Test
+    fun presets_keepChosenUpscale() {
+        val start = EnhanceSettings(upscale = Upscale.X1_5)
+        val strong = Preset.STRONG.applyTo(start)
+        assertEquals(Upscale.X1_5, strong.upscale)
+        assertEquals(Preset.STRONG.sharpen, strong.sharpen)
+    }
+
+    @Test
+    fun presets_growStronger() {
+        val presets = listOf(Preset.GENTLE, Preset.STANDARD, Preset.STRONG)
+        presets.zipWithNext().forEach { (weaker, stronger) ->
+            assertTrue(stronger.denoise > weaker.denoise)
+            assertTrue(stronger.sharpen > weaker.sharpen)
+            assertTrue(stronger.clarity > weaker.clarity)
+        }
+    }
+
+    @Test
+    fun rounded_matchesSliderPercent() {
+        val settings = EnhanceSettings(denoise = 0.123f, sharpen = 0.456f, clarity = 0.999f).rounded()
+        assertEquals(0.12f, settings.denoise, 1e-6f)
+        assertEquals(0.46f, settings.sharpen, 1e-6f)
+        assertEquals(1.0f, settings.clarity, 1e-6f)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun strengthsOutsideRangeAreRejected() {
+        EnhanceSettings(sharpen = 1.5f)
+    }
+
+    @Test
+    fun exportBitrate_scalesWithPixelsAndFrames() {
+        val hd = exportBitrate(PixelSize(1920, 1080), 30f)
+        assertEquals(8_709_120, hd)
+        assertEquals(hd * 2, exportBitrate(PixelSize(1920, 1080), 60f))
+        // Tiny and huge videos are kept within sensible limits.
+        assertEquals(2_000_000, exportBitrate(PixelSize(320, 240), 15f))
+        assertEquals(60_000_000, exportBitrate(PixelSize(3840, 2160), 120f))
+    }
+}

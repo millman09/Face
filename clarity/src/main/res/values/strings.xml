@@ -1,0 +1,77 @@
+<resources>
+    <string name="app_name">Clarity</string>
+
+    <!-- Empty screen -->
+    <string name="empty_title">Make a fuzzy video clearer</string>
+    <string name="empty_body">Clarity reduces grain, sharpens soft focus, lifts hazy contrast and can upscale low-resolution clips. Everything runs on your phone; videos are never uploaded.</string>
+    <string name="choose_video">Choose a video</string>
+    <string name="choose_another">Choose another video</string>
+
+    <!-- Preview -->
+    <string name="compare_original">Original</string>
+    <string name="compare_split">Split</string>
+    <string name="compare_enhanced">Enhanced</string>
+    <string name="compare_label">Compare</string>
+    <string name="preview_failed">The preview couldn\'t play this video. You can still try saving a clear copy.</string>
+    <string name="load_failed">Clarity can\'t read this file. Try a different video.</string>
+
+    <!-- Video facts. %1$s size, %2$s duration -->
+    <string name="video_info">%1$s · %2$s</string>
+    <string name="video_info_hdr">%1$s · %2$s · HDR</string>
+    <string name="analysing">Checking the video for grain and blur…</string>
+    <string name="analysis_failed">Couldn\'t measure this video, so Auto uses standard settings.</string>
+    <!-- %1$s grain description, %2$s softness description -->
+    <string name="analysis_result">Found: %1$s, %2$s.</string>
+
+    <string name="grain_clean">little grain</string>
+    <string name="grain_light">light grain</string>
+    <string name="grain_grainy">noticeable grain</string>
+    <string name="grain_very">heavy grain</string>
+    <string name="soft_sharp">already sharp</string>
+    <string name="soft_slight">slightly soft focus</string>
+    <string name="soft_soft">soft focus</string>
+    <string name="soft_very">very soft focus</string>
+
+    <!-- Controls -->
+    <string name="preset_label">Preset</string>
+    <string name="preset_auto">Auto</string>
+    <string name="preset_gentle">Gentle</string>
+    <string name="preset_standard">Standard</string>
+    <string name="preset_strong">Strong</string>
+    <string name="denoise_label">Reduce grain</string>
+    <string name="sharpen_label">Sharpen</string>
+    <string name="clarity_label">Clarity</string>
+    <string name="upscale_label">Upscale</string>
+    <string name="upscale_off">Off</string>
+    <string name="upscale_1_5">1.5×</string>
+    <string name="upscale_2">2×</string>
+    <!-- %1$d is 0 to 100 -->
+    <string name="percent">%1$d%%</string>
+    <!-- %1$s is a size such as 1920 × 1080 -->
+    <string name="output_size">Saves as %1$s</string>
+    <string name="output_size_hdr">Saves as %1$s, converted from HDR to standard range</string>
+    <string name="output_size_capped">Saves as %1$s (the largest size most phones can encode)</string>
+
+    <!-- Export -->
+    <string name="export">Save clear copy</string>
+    <string name="export_nothing">Raise a slider or turn on upscaling to save a copy.</string>
+    <!-- %1$d is 0 to 100 -->
+    <string name="exporting">Saving clear copy… %1$d%%</string>
+    <string name="exporting_hint">Keep Clarity open until it finishes.</string>
+    <!-- %1$s file name, %2$s folder -->
+    <string name="export_done">Saved %1$s to %2$s</string>
+    <string name="export_failed">Couldn\'t save the video.</string>
+    <!-- %1$s is the error message -->
+    <string name="export_failed_reason">Couldn\'t save the video: %1$s</string>
+    <string name="cancel">Cancel</string>
+    <string name="play">Play</string>
+    <string name="share">Share</string>
+    <string name="dismiss">Dismiss</string>
+    <string name="no_player">No app on this phone can play the video.</string>
+    <string name="stop_export_title">Stop saving?</string>
+    <string name="stop_export_body">The clear copy is still being made. Leaving now stops it.</string>
+    <string name="stop_export_confirm">Stop and leave</string>
+    <string name="keep_going">Keep saving</string>
+
+    <string name="tip">Clarity works best on footage that is a little soft, grainy or low resolution. It can make details easier to see, but it can\'t recreate detail the camera never captured.</string>
+</resources>

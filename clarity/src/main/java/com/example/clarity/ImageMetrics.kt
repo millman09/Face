@@ -276,13 +276,14 @@ data class VideoAnalysis(
             else -> Softness.VERY_SOFT
         }
 
-    /** Settings that suit what was measured. */
-    fun suggestedSettings(): EnhanceSettings {
+    /** Settings that suit what was measured, with or without the AI model. */
+    fun suggestedSettings(ai: Boolean = false): EnhanceSettings {
         val upscale = when {
             size.shortSide <= 540 -> Upscale.X2
             size.shortSide <= 720 -> Upscale.X1_5
             else -> Upscale.OFF
         }
+        if (ai) return suggestedForAi(upscale)
         var denoise = ((noiseSigma - 2.5) / 9.0).coerceIn(0.0, 0.8)
         // The blur was measured at the original size. Upscaling spreads every edge over
         // more pixels, so the result needs more sharpening than the source suggests.
@@ -325,7 +326,36 @@ data class VideoAnalysis(
         ).rounded()
     }
 
+    /**
+     * With AI, the model removes blur, grain and compression ripples itself; the passes
+     * before it only prepare the frame and the ones after add a light finish. Sharpening
+     * more than this on top of the AI makes edges look cut out.
+     */
+    private fun suggestedForAi(upscale: Upscale): EnhanceSettings {
+        val denoise = when (blocks?.kind) {
+            // The checks inside compression blocks look like detail to the model.
+            BlockKind.COMPRESSION -> MIN_DENOISE_WHEN_COMPRESSED
+            else -> 0.5 * ((noiseSigma - 2.5) / 9.0).coerceIn(0.0, 0.8)
+        }
+        val deblock = when (blocks?.kind) {
+            BlockKind.COMPRESSION -> ((blocks.strength - 1.2) / 1.5).coerceIn(0.35, 1.0)
+            // The AI is given the real pixels instead (see EnhanceSettings.aiPixelShrink).
+            BlockKind.PIXELS, null -> 0.0
+        }
+        val clarity = 0.5 * (0.15 + (50.0 - contrast) / 100.0).coerceIn(0.1, 0.45)
+        return EnhanceSettings(
+            denoise = denoise.toFloat(),
+            sharpen = AI_SHARPEN.toFloat(),
+            clarity = clarity.toFloat(),
+            upscale = upscale,
+            deblock = deblock.toFloat(),
+            blocks = blocks,
+            ai = true,
+        ).rounded()
+    }
+
     companion object {
+        private const val AI_SHARPEN = 0.15
         private const val MAX_SHARPEN_WHEN_COMPRESSED = 0.5
         private const val MIN_SHARPEN_WHEN_ENLARGED = 0.6
         private const val MAX_EXTRA_REACH = 0.5

@@ -2,8 +2,10 @@
 
 Clarity is an Android app (Android 10 and later) that cleans up soft, grainy, blocky
 or low-resolution video on the phone. Pick a clip, watch the effect live with a
-before/after split view, then save a clear copy to `Movies/Clarity` in the gallery.
-Nothing is uploaded: decoding, processing and encoding all happen on the device.
+before/after split view, pinch to zoom in on the detail, then save a clear copy to
+`Movies/Clarity` in the gallery. An optional AI model gives the sharpest results.
+Nothing is uploaded: decoding, processing, the AI and encoding all happen on the
+device.
 
 ## What it does
 
@@ -56,6 +58,58 @@ The presets (Gentle, Standard, Strong, Max) and the sliders can override any of 
 smooth blocks when Auto found some. Raising **Smooth blocks** on a video
 where none were found smooths the usual 8 x 8 grid from the top-left corner.
 
+## AI upscaling
+
+The **AI upscaling** switch replaces the bicubic Upscale pass with a neural network:
+Real-ESRGAN's `realesr-general-x4v3` (Xintao Wang et al., BSD 3-Clause), a compact
+super-resolution model trained on photos degraded with blur, noise and compression.
+It draws clean, hard edges and plausible texture where the plain passes can only
+steepen what is there. It runs with Google's [LiteRT](https://ai.google.dev/edge/litert)
+(TensorFlow Lite) on the phone's GPU, or on four CPU cores where the GPU can't run it
+or gets a self-test wrong.
+
+- **How a frame goes through it.** The frame is read back from the GPU, cut into
+  128 x 128 tiles that overlap by 12 pixels (so tile edges never show), and each tile
+  is enlarged 4x. The 4x result is area-averaged down to the output size a band of
+  rows at a time, so the full 4x picture is never held in memory. The model works at
+  4x even when the output is 1x or 1.5x: shrinking its result back still sharpens and
+  cleans.
+- **Budget.** Frames above about 960 x 540 are shrunk before the model, never so far
+  that its 4x result falls short of the output. A 480p frame is 45 tiles.
+- **Enlarged pixels.** When Auto finds a video made of enlarged pixels, frames are
+  shrunk back to the real pixels before the model (a 640 x 480 clip of 4x pixels
+  becomes 160 x 120). The model handles real pixels far better than squares, and it is
+  16 times less work.
+- **Settings around it.** With AI on, Auto keeps block smoothing for compression
+  blocks (left in, their edges look like detail to the model), some grain reduction
+  for heavy grain, and only 15% sharpening afterwards: more makes edges look cut out.
+  The presets have their own, lighter AI values.
+- **Preview.** The model takes seconds per frame, far too slow for live video. While
+  the video plays the preview uses the bicubic pass; about half a second after you
+  pause (or move while paused), the AI runs on the frame on screen, a badge shows it's
+  working, and the result replaces the frame. Its time per frame and an estimate for
+  saving the whole video appear under the switch. The result is kept, so moving the
+  Sharpen or Clarity sliders reuses it; moving a slider that comes before the AI runs
+  it again. Pressing play or seeking stops it after the current tile. The split view
+  works with it too.
+- **Saving** runs every frame through the model, which takes far longer than saving
+  without AI: expect an hour or more per minute of 480p video, depending on the
+  phone. The progress line shows the time left.
+- `tools/build_sr_model.py` rebuilds the model file from Qualcomm AI Hub's public
+  float32 export of the same network, with a fixed 128 x 128 tile, float16 weights and
+  layers phone GPUs run directly, and checks its output against the source. The
+  licence text ships in the app (the **Open-source licences** button) and in
+  `src/main/assets/licenses/`.
+
+## Zoom
+
+Pinch the preview to zoom in up to 8x, drag to look around, and double-tap to zoom in
+2.5x on a spot or back out. Only the video moves; the controls stay put. The preview
+shows the processed frame at its full output size, so zooming in on a 2x upscale
+shows the real result pixel for pixel. A tap still shows or hides the playback
+controls, once it's clear it isn't the start of a double-tap. Zoom resets when you
+open another video.
+
 ## Saving
 
 Exports are H.264 MP4 at about 0.14 bits per pixel per frame (around 9 Mbit/s for
@@ -69,7 +123,15 @@ Media3 falls back to the closest setting it supports.
 
 - Clarity makes soft, grainy or blocky footage easier to watch. It can't recreate
   detail the camera never captured. A face or number plate that is a few pixels wide stays a few
-  pixels wide; these filters don't invent detail the way AI "enhance" models do.
+  pixels wide. The plain passes don't invent detail. The AI does: its edges and
+  textures are convincing guesses, not a record of what was there, so it isn't
+  evidence of what a blurry number plate said.
+- AI results look clean and hard-edged. On faces that can look airbrushed: skin
+  smooths over and hair turns to flat strands.
+- AI saving is very slow (see above) and, like any export, only keeps going reliably
+  while the app is open. Keep it to short clips for now.
+- The preview can't show the AI on HDR video; the saved copy, converted to standard
+  range first, uses it.
 - Exporting runs while the app is open. Leaving the app or locking the phone may stop
   it.
 - Strong and Max settings make drastic changes, and they can look painterly: smooth
@@ -87,7 +149,7 @@ From the repository root:
 
 ```sh
 ./gradlew :clarity:assembleDebug        # APK in clarity/build/outputs/apk/debug/
-./gradlew :clarity:testDebugUnitTest    # unit tests for settings, measurements and block finding
+./gradlew :clarity:testDebugUnitTest    # unit tests: settings, measurements, block finding, AI tiling
 ```
 
 Or open the project in Android Studio and run the **clarity** configuration.
@@ -105,12 +167,18 @@ Or open the project in Android Studio and run the **clarity** configuration.
 | `VideoExporter.kt` | Media3 Transformer export and saving to the gallery through MediaStore. |
 | `effects/Shaders.kt` | The GLSL fragment shaders. |
 | `effects/EnhanceEffects.kt` | Media3 `GlEffect`s that run the shaders and read live values for the preview. |
+| `effects/AiUpscaleEffect.kt` | The AI pass in the video pipeline: reads frames back, runs the model, draws its result; preview and saving modes. |
+| `ai/AiEngine.kt` | Loads the model with LiteRT (GPU, else CPU) and runs it on a thread of its own. |
+| `ai/TiledUpscaler.kt` | Cuts frames into overlapping tiles and puts the enlarged ones back together at the output size. Plain Kotlin, unit tested. |
+| `PreviewZoom.kt` | Pinch, drag and double-tap zoom for the preview. |
+| `tools/build_sr_model.py` | Builds the model file in `src/main/assets/`. |
 
 ## Ideas for later
 
-- An optional on-device AI super-resolution model (for example a small Real-ESRGAN
-  variant through LiteRT) for stronger upscaling of very low-resolution clips.
-- A foreground service so exports carry on in the background.
+- A foreground service so exports carry on in the background. AI exports need it most.
+- Faster AI saving: run the model on the phone's NPU where it has one, or skip
+  frames that barely changed and reuse the last result.
+- A model trained for faces, used where faces are found, to avoid the airbrushed look.
 - Temporal denoising that compares neighbouring frames, which separates grain from
   detail better than any single-frame filter.
 - Stabilisation for shaky clips, using Media3's frame transforms.

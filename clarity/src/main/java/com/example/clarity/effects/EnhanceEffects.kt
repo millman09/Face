@@ -55,13 +55,20 @@ class LiveParams(initial: EnhanceSettings) : ParamSource {
  * Which passes the preview's chain of effects holds. Strengths can change while the
  * video plays, but when this changes the chain has to be rebuilt.
  */
-data class PreviewShape(val upscale: Upscale, val deblock: Boolean) {
+data class PreviewShape(
+    val upscale: Upscale,
+    val deblock: Boolean,
+    val ai: Boolean = false,
+    val aiPixelShrink: Int = 1,
+) {
     companion object {
         fun of(settings: EnhanceSettings) = PreviewShape(
             upscale = settings.upscale,
             // Even at zero strength a pass costs a full-frame copy, so block smoothing is
             // left out for videos that showed no blocks until the user asks for it.
             deblock = settings.blocks != null || settings.deblock > 0f,
+            ai = settings.ai,
+            aiPixelShrink = settings.aiPixelShrink,
         )
     }
 }
@@ -73,15 +80,20 @@ object EnhancePipeline {
     /**
      * Effects for the live preview, laid out as [PreviewShape] says. Denoise, edge
      * smoothing and sharpen are always present (at zero strength they pass frames
-     * through), so strengths can change while playing.
+     * through), so strengths can change while playing. With AI on, [aiPreview] decides
+     * which frames the AI works on.
      */
-    fun preview(params: LiveParams): List<Effect> {
+    fun preview(params: LiveParams, aiPreview: AiPreview): List<Effect> {
         val shape = PreviewShape.of(params.settings)
         val upscale = shape.upscale
         return buildList {
             if (shape.deblock) add(DeblockEffect(params))
             add(DenoiseEffect(params))
-            if (upscale != Upscale.OFF) add(UpscaleEffect(upscale.factor, params))
+            if (shape.ai) {
+                add(AiUpscaleEffect(upscale.factor, shape.aiPixelShrink, params, aiPreview))
+            } else if (upscale != Upscale.OFF) {
+                add(UpscaleEffect(upscale.factor, params))
+            }
             add(EdgeSmoothEffect(params))
             add(SharpenEffect(params))
         }
@@ -93,7 +105,11 @@ object EnhancePipeline {
         return buildList {
             if (settings.deblock > 0f) add(DeblockEffect(params))
             if (settings.denoise > 0f) add(DenoiseEffect(params))
-            if (settings.upscale != Upscale.OFF) add(UpscaleEffect(settings.upscale.factor, params))
+            if (settings.ai) {
+                add(AiUpscaleEffect(settings.upscale.factor, settings.aiPixelShrink, params, AiEveryFrame))
+            } else if (settings.upscale != Upscale.OFF) {
+                add(UpscaleEffect(settings.upscale.factor, params))
+            }
             if (settings.edgeSmoothShader.strength > 0f) add(EdgeSmoothEffect(params))
             if (settings.sharpen > 0f || settings.clarity > 0f) add(SharpenEffect(params))
         }

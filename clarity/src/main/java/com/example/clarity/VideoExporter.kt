@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
@@ -21,6 +22,7 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
+import com.example.clarity.ai.AiEngine
 import com.example.clarity.effects.EnhancePipeline
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -101,6 +103,11 @@ class VideoExporter(context: Context) {
             // H.264 plays everywhere, including older TVs and messaging apps.
             .setVideoMimeType(MimeTypes.VIDEO_H264)
             .setEncoderFactory(encoderFactory)
+            .apply {
+                // Transformer gives up if nothing is written for 10 seconds. A large
+                // frame can take the AI longer than that on a slow phone.
+                if (settings.ai) setMaxDelayBetweenMuxerSamplesMs(C.TIME_UNSET)
+            }
             .build()
     }
 
@@ -137,6 +144,8 @@ class VideoExporter(context: Context) {
                 }
             })
             continuation.invokeOnCancellation {
+                // Stop the AI after its current tile, so the video pipeline can shut down.
+                AiEngine.get(context).cancelAll()
                 // Transformer may only be used on the thread that built it.
                 val main = Looper.getMainLooper()
                 if (Looper.myLooper() == main) {

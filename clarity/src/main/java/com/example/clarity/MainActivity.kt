@@ -31,13 +31,18 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoFrameProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import com.example.clarity.ai.AiProcessor
 import com.example.clarity.databinding.ActivityMainBinding
+import com.example.clarity.effects.AiPreview
 import com.example.clarity.effects.EnhancePipeline
 import com.example.clarity.effects.PreviewShape
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.slider.Slider
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.launch
+import java.io.IOException
+import java.util.Locale
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 @OptIn(UnstableApi::class)
@@ -52,6 +57,11 @@ class MainActivity : AppCompatActivity() {
     private var playerShape: PreviewShape? = null
     private var renderedSettings: EnhanceSettings? = null
     private var rendering = false
+    private lateinit var zoom: PreviewZoom
+    private var zoomedVideo: Uri? = null
+
+    /** What the AI last did in the preview; null while playing or before it starts. */
+    private var aiEvent: AiPreview.Event? = null
 
     private val handler = Handler(Looper.getMainLooper())
 
@@ -62,6 +72,19 @@ class MainActivity : AppCompatActivity() {
     private val redrawPausedFrame = Runnable {
         val p = player ?: return@Runnable
         if (!p.isPlaying && p.playbackState == Player.STATE_READY) {
+            p.setVideoEffects(VideoFrameProcessor.REDRAW)
+        }
+    }
+
+    /**
+     * Once the video has been paused (or moved while paused) for a moment, asks for the
+     * AI on the frame on screen and redraws it through the effects.
+     */
+    private val requestAiFrame = Runnable {
+        val p = player ?: return@Runnable
+        if (viewModel.state.value.settings.ai && !p.isPlaying && p.playbackState == Player.STATE_READY) {
+            viewModel.aiPreview.paused = true
+            viewModel.aiPreview.request()
             p.setVideoEffects(VideoFrameProcessor.REDRAW)
         }
     }
@@ -89,6 +112,37 @@ class MainActivity : AppCompatActivity() {
             Log.w(TAG, "Preview failed", error)
             Snackbar.make(binding.root, R.string.preview_failed, Snackbar.LENGTH_LONG).show()
         }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) {
+                // Back to plain upscaling, which keeps up with live video.
+                handler.removeCallbacks(requestAiFrame)
+                viewModel.aiPreview.paused = false
+                viewModel.aiPreview.cancel()
+                aiEvent = null
+            } else {
+                scheduleAiFrame()
+            }
+            renderAiStatus()
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_READY) scheduleAiFrame()
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                // A new frame: the AI result on show no longer applies.
+                viewModel.aiPreview.cancel()
+                aiEvent = null
+                renderAiStatus()
+                scheduleAiFrame()
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -106,6 +160,8 @@ class MainActivity : AppCompatActivity() {
         }
         onBackPressedDispatcher.addCallback(this, confirmLeaveWhileExporting)
         setUpControls()
+        zoom = PreviewZoom(binding.playerView, ::showZoom).also { it.attach() }
+        viewModel.aiPreview.listener = ::onAiEvent
 
         if (savedInstanceState == null) handleIntent(intent)
 
@@ -124,6 +180,11 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         releasePlayer(keepPosition = true)
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        if (viewModel.aiPreview.listener == ::onAiEvent) viewModel.aiPreview.listener = null
+        super.onDestroy()
     }
 
     /** Opens a video shared to the app or opened with it. */
@@ -154,6 +215,11 @@ class MainActivity : AppCompatActivity() {
         controls.denoiseSlider.onUserChange(viewModel::setDenoise)
         controls.sharpenSlider.onUserChange(viewModel::setSharpen)
         controls.claritySlider.onUserChange(viewModel::setClarity)
+
+        controls.aiSwitch.setOnCheckedChangeListener { _, isChecked ->
+            if (!rendering) viewModel.setAi(isChecked)
+        }
+        controls.licencesButton.setOnClickListener { showLicences() }
 
         controls.upscaleGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (!isChecked || rendering) return@addOnButtonCheckedListener
@@ -224,8 +290,25 @@ class MainActivity : AppCompatActivity() {
         } else {
             releasePlayer(keepPosition = false)
         }
-        if (renderedSettings != null && renderedSettings != state.settings) scheduleRedraw()
+        val previous = renderedSettings
+        if (previous != null && previous != state.settings) {
+            scheduleRedraw()
+            if (state.settings.ai) {
+                // If the AI's input changed, it runs again; if not, its last result is
+                // reused. A run for the old input is stopped rather than finished.
+                if (previous.aiInputDiffers(state.settings)) {
+                    viewModel.aiPreview.cancel()
+                    aiEvent = null
+                }
+                scheduleAiFrame()
+            } else {
+                viewModel.aiPreview.paused = false
+                viewModel.aiPreview.cancel()
+                aiEvent = null
+            }
+        }
         renderedSettings = state.settings
+        renderAiStatus()
     }
 
     private fun hasPreview(state: UiState) = state.video != null && state.info != null && !state.loadFailed
@@ -298,6 +381,82 @@ class MainActivity : AppCompatActivity() {
                 Upscale.X2 -> R.id.upscale2
             },
         )
+        controls.aiSwitch.isChecked = settings.ai
+    }
+
+    /** The AI's progress, under its switch and over the video. */
+    private fun renderAiStatus() {
+        val state = viewModel.state.value
+        val on = state.settings.ai && hasPreview(state)
+        val playing = player?.isPlaying == true
+        val event = aiEvent
+        controls.aiStatusText.isVisible = on
+        binding.aiBadge.isVisible = on && !playing &&
+            (event is AiPreview.Event.Working || event is AiPreview.Event.Done)
+        binding.aiBadgeProgress.isVisible = event is AiPreview.Event.Working
+        binding.aiBadgeText.setText(
+            if (event is AiPreview.Event.Working) R.string.ai_badge_working else R.string.ai_badge_done,
+        )
+        if (!on) return
+        controls.aiStatusText.text = when (event) {
+            null -> getString(if (playing) R.string.ai_status_pause else R.string.ai_status_waiting)
+            AiPreview.Event.Working -> getString(R.string.ai_status_working)
+            is AiPreview.Event.Done -> aiDoneText(event, state.info)
+            AiPreview.Event.Stopped -> getString(R.string.ai_status_stopped)
+            is AiPreview.Event.Failed -> event.message?.let { getString(R.string.ai_status_failed_reason, it) }
+                ?: getString(R.string.ai_status_failed)
+            AiPreview.Event.NotForHdr -> getString(R.string.ai_status_hdr)
+        }
+    }
+
+    private fun aiDoneText(event: AiPreview.Event.Done, info: VideoInfo?): String {
+        val took = formatDuration(event.millis / 1000.0)
+        val processor = getString(
+            if (event.processor == AiProcessor.GPU) R.string.processor_gpu else R.string.processor_cpu,
+        )
+        if (info == null || info.durationMs <= 0 || info.frameRate <= 0f) {
+            return getString(R.string.ai_status_done, took, processor)
+        }
+        val frames = info.durationMs / 1000.0 * info.frameRate
+        return getString(R.string.ai_status_done_estimate, took, processor, formatDuration(frames * event.millis / 1000.0))
+    }
+
+    private fun onAiEvent(event: AiPreview.Event) {
+        // A run stopped because the video plays, or because a new one is about to start,
+        // needs no message.
+        val replaced = player?.isPlaying == true || handler.hasCallbacks(requestAiFrame)
+        aiEvent = if (event == AiPreview.Event.Stopped && replaced) null else event
+        renderAiStatus()
+    }
+
+    /** "2.4 s", "35 min" or "2 h 10 min". */
+    private fun formatDuration(seconds: Double): String = when {
+        seconds < 10 -> getString(R.string.duration_seconds, String.format(Locale.getDefault(), "%.1f", seconds))
+        seconds < 60 -> getString(R.string.duration_seconds, seconds.roundToInt().toString())
+        seconds < 3600 -> getString(R.string.duration_minutes, ceil(seconds / 60).toInt())
+        else -> {
+            val minutes = ceil(seconds / 60).toInt()
+            getString(R.string.duration_hours, minutes / 60, minutes % 60)
+        }
+    }
+
+    private fun showZoom(scale: Float) {
+        binding.zoomBadge.isVisible = scale > 1.01f
+        binding.zoomBadge.text = getString(R.string.zoom_level, String.format(Locale.getDefault(), "%.1f", scale))
+    }
+
+    private fun showLicences() {
+        val licence = try {
+            assets.open("licenses/real-esrgan.txt").bufferedReader().use { it.readText() }
+        } catch (e: IOException) {
+            Log.w(TAG, "Couldn't read the licence", e)
+            ""
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.licences)
+            .setMessage(getString(R.string.licences_intro) + "\n\n" + licence)
+            .setPositiveButton(R.string.close, null)
+            .show()
     }
 
     private fun showStrength(slider: Slider, label: TextView, value: Float) {
@@ -317,7 +476,9 @@ class MainActivity : AppCompatActivity() {
         controls.playButton.isVisible = export is ExportState.Done
         controls.shareButton.isVisible = export is ExportState.Done
         controls.exportStatus.text = when (export) {
-            is ExportState.Running -> getString(R.string.exporting, export.percent)
+            is ExportState.Running -> export.secondsLeft?.let {
+                getString(R.string.exporting_left, export.percent, formatDuration(it.toDouble()))
+            } ?: getString(R.string.exporting, export.percent)
             is ExportState.Done -> getString(
                 R.string.export_done,
                 export.video.displayName,
@@ -348,7 +509,7 @@ class MainActivity : AppCompatActivity() {
         if (current != null && playerVideo == video) {
             if (playerShape != shape) {
                 // A pass was added or removed, or upscaling changed the frame size.
-                current.setVideoEffects(EnhancePipeline.preview(viewModel.liveParams))
+                current.setVideoEffects(EnhancePipeline.preview(viewModel.liveParams, viewModel.aiPreview))
                 playerShape = shape
                 scheduleRedraw()
             }
@@ -356,12 +517,17 @@ class MainActivity : AppCompatActivity() {
         }
         // A different video: start over rather than keep the old one's position.
         releasePlayer(keepPosition = false)
+        if (zoomedVideo != video) {
+            zoom.reset()
+            zoomedVideo = video
+        }
+        aiEvent = null
         val exporting = viewModel.state.value.export is ExportState.Running
         val newPlayer = ExoPlayer.Builder(this).build().apply {
             addListener(playerListener)
             repeatMode = Player.REPEAT_MODE_ONE
             // Must be set before prepare() so ExoPlayer builds its effects pipeline.
-            setVideoEffects(EnhancePipeline.preview(viewModel.liveParams))
+            setVideoEffects(EnhancePipeline.preview(viewModel.liveParams, viewModel.aiPreview))
             setMediaItem(MediaItem.fromUri(video))
             seekTo(viewModel.playbackPositionMs)
             playWhenReady = viewModel.playWhenReady && !exporting
@@ -380,6 +546,10 @@ class MainActivity : AppCompatActivity() {
             viewModel.playWhenReady = current.playWhenReady
         }
         handler.removeCallbacks(redrawPausedFrame)
+        handler.removeCallbacks(requestAiFrame)
+        // Free the video pipeline's thread if the AI is busy on it.
+        viewModel.aiPreview.paused = false
+        viewModel.aiPreview.cancel()
         current.removeListener(playerListener)
         current.release()
         binding.playerView.player = null
@@ -391,6 +561,14 @@ class MainActivity : AppCompatActivity() {
     private fun scheduleRedraw() {
         handler.removeCallbacks(redrawPausedFrame)
         handler.postDelayed(redrawPausedFrame, REDRAW_DELAY_MS)
+    }
+
+    private fun scheduleAiFrame() {
+        val p = player ?: return
+        handler.removeCallbacks(requestAiFrame)
+        if (viewModel.state.value.settings.ai && !p.isPlaying) {
+            handler.postDelayed(requestAiFrame, AI_DELAY_MS)
+        }
     }
 
     private fun savedVideo(): SavedVideo? = (viewModel.state.value.export as? ExportState.Done)?.video
@@ -431,5 +609,8 @@ class MainActivity : AppCompatActivity() {
     private companion object {
         const val TAG = "Clarity"
         const val REDRAW_DELAY_MS = 80L
+
+        /** How long the video must sit still before the AI starts on the frame. */
+        const val AI_DELAY_MS = 600L
     }
 }

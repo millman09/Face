@@ -1,12 +1,13 @@
 package com.example.clarity.effects
 
 /**
- * OpenGL ES 2 (GLSL ES 1.00) shaders for the three enhancement passes. Media3 hands
- * each pass the previous pass's output as an RGB texture in 0..1.
+ * OpenGL ES 2 (GLSL ES 1.00) shaders for the enhancement passes. Media3 hands each pass
+ * the previous pass's output as an RGB texture in 0..1.
  *
- * Every fragment shader takes `uSplit`: pixels whose horizontal position (0 at the left
+ * Every pass's shader takes `uSplit`: pixels whose horizontal position (0 at the left
  * edge, 1 at the right) is below it are passed through unchanged, so the preview can
- * show the original and enhanced video side by side.
+ * show the original and enhanced video side by side. [SHRINK] only prepares frames for
+ * the AI and has none.
  */
 internal object Shaders {
 
@@ -364,6 +365,91 @@ void main() {
   }
 
   gl_FragColor = vec4(clamp(color.rgb + (result - y), 0.0, 1.0), color.a);
+}
+"""
+
+    /**
+     * Shrinks a frame before the AI pass by averaging the area each output pixel covers.
+     * `uRatio` is how many input pixels one output pixel spans, and `uCount` how many
+     * samples to take across that span (at most 16). When the ratio is a whole number
+     * the samples land on pixel centres, so the enlarged pixels of a blown-up clip come
+     * back exactly.
+     */
+    const val SHRINK = COMMON + """
+uniform vec2 uInputSize;
+uniform vec2 uRatio;
+uniform vec2 uCount;
+
+void main() {
+  vec2 start = vTexSamplingCoord * uInputSize - 0.5 * uRatio;
+  vec2 stepSize = uRatio / uCount;
+  vec3 sum = vec3(0.0);
+  for (int j = 0; j < 16; j++) {
+    if (float(j) >= uCount.y) break;
+    for (int i = 0; i < 16; i++) {
+      if (float(i) >= uCount.x) break;
+      vec2 p = start + (vec2(float(i), float(j)) + 0.5) * stepSize;
+      sum += texture2D(uTexSampler, p / uInputSize).rgb;
+    }
+  }
+  gl_FragColor = vec4(sum / (uCount.x * uCount.y), 1.0);
+}
+"""
+
+    /**
+     * Draws the AI's picture, `uAiSampler`, over the frame. If it is the same size as
+     * the output (`uResample` 0) it is copied pixel for pixel; if smaller (`uResample`
+     * 1), it is enlarged with the same sharp cubic filter as [UPSCALE]. Left of `uSplit`
+     * the original frame shows instead.
+     */
+    const val AI_COMPOSITE = COMMON + """
+uniform sampler2D uAiSampler;
+uniform vec2 uAiSize;
+uniform float uResample;
+
+vec4 cubicWeights(float t) {
+  return vec4(
+      t * (-0.5 + t * (1.0 - 0.5 * t)),
+      1.0 + t * t * (-2.5 + 1.5 * t),
+      t * (0.5 + t * (2.0 - 1.5 * t)),
+      t * t * (-0.5 + 0.5 * t));
+}
+
+vec3 fetch(vec2 texelCenter) {
+  return texture2D(uAiSampler, texelCenter / uAiSize).rgb;
+}
+
+vec3 cubicRow(vec2 base, float dy, vec4 wx) {
+  return fetch(base + vec2(-1.0, dy)) * wx.x
+      + fetch(base + vec2(0.0, dy)) * wx.y
+      + fetch(base + vec2(1.0, dy)) * wx.z
+      + fetch(base + vec2(2.0, dy)) * wx.w;
+}
+
+void main() {
+  vec4 original = texture2D(uTexSampler, vTexSamplingCoord);
+  if (vTexSamplingCoord.x < uSplit) {
+    gl_FragColor = original;
+    return;
+  }
+  if (uResample < 0.5) {
+    gl_FragColor = vec4(texture2D(uAiSampler, vTexSamplingCoord).rgb, original.a);
+    return;
+  }
+  vec2 position = vTexSamplingCoord * uAiSize - 0.5;
+  vec2 f = fract(position);
+  vec2 base = floor(position) + 0.5;
+  vec4 wx = cubicWeights(f.x);
+  vec4 wy = cubicWeights(f.y);
+  vec3 color = cubicRow(base, -1.0, wx) * wy.x
+      + cubicRow(base, 0.0, wx) * wy.y
+      + cubicRow(base, 1.0, wx) * wy.z
+      + cubicRow(base, 2.0, wx) * wy.w;
+  vec3 a = fetch(base);
+  vec3 b = fetch(base + vec2(1.0, 0.0));
+  vec3 c = fetch(base + vec2(0.0, 1.0));
+  vec3 d = fetch(base + vec2(1.0, 1.0));
+  gl_FragColor = vec4(clamp(color, min(min(a, b), min(c, d)), max(max(a, b), max(c, d))), original.a);
 }
 """
 }

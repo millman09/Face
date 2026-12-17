@@ -203,7 +203,76 @@ class EnhanceSettingsTest {
         assertEquals(60_000_000, exportBitrate(PixelSize(3840, 2160), 120f))
     }
 
+    @Test
+    fun ai_aloneIsWorthSaving() {
+        assertFalse(EnhanceSettings(ai = true).isNoOp)
+    }
+
+    @Test
+    fun ai_shrinksEnlargedPixelsOnly() {
+        assertEquals(4, EnhanceSettings(ai = true, blocks = PIXELS_4).aiPixelShrink)
+        assertEquals(1, EnhanceSettings(ai = false, blocks = PIXELS_4).aiPixelShrink)
+        assertEquals(1, EnhanceSettings(ai = true, blocks = COMPRESSION_8).aiPixelShrink)
+        assertEquals(1, EnhanceSettings(ai = true).aiPixelShrink)
+    }
+
+    @Test
+    fun ai_sharpensOnlyTheFinestEdges() {
+        // The AI leaves edges one pixel wide at 4×, so even 2× upscaling needs no wider reach.
+        assertEquals(1f, EnhanceSettings(ai = true, sharpen = 0.5f, upscale = Upscale.X2).sharpenShader.radius)
+        assertEquals(2f, EnhanceSettings(ai = false, sharpen = 0.5f, upscale = Upscale.X2).sharpenShader.radius)
+        // Pixels enlarged 4× go to the AI at their real size; at 2× its result is
+        // enlarged 2× more, so edges widen to 2 pixels.
+        val pixels = EnhanceSettings(ai = true, sharpen = 0.5f, upscale = Upscale.X2, blocks = PIXELS_4)
+        assertEquals(2f, pixels.sharpenShader.radius)
+    }
+
+    @Test
+    fun ai_presetsFinishLightly() {
+        val start = EnhanceSettings(ai = true, upscale = Upscale.X2, blocks = COMPRESSION_8)
+        val strong = Preset.STRONG.applyTo(start)
+        assertTrue(strong.ai)
+        assertEquals(Upscale.X2, strong.upscale)
+        assertEquals(Preset.STRONG.aiSharpen, strong.sharpen)
+        assertEquals(Preset.STRONG.aiClarity, strong.clarity)
+        assertEquals(Preset.STRONG.aiDenoise, strong.denoise)
+        // Compression blocks are still smoothed before the AI sees them.
+        assertEquals(Preset.STRONG.deblock, strong.deblock)
+        Preset.entries.filter { it != Preset.AUTO }.forEach {
+            assertTrue(it.aiSharpen < it.sharpen)
+        }
+    }
+
+    @Test
+    fun ai_presetsGrowStronger() {
+        val presets = listOf(Preset.GENTLE, Preset.STANDARD, Preset.STRONG, Preset.MAX)
+        presets.zipWithNext().forEach { (weaker, stronger) ->
+            assertTrue(stronger.aiDenoise > weaker.aiDenoise)
+            assertTrue(stronger.aiSharpen > weaker.aiSharpen)
+            assertTrue(stronger.aiClarity > weaker.aiClarity)
+        }
+    }
+
+    @Test
+    fun ai_presetsLeaveEnlargedPixelsToTheAi() {
+        assertEquals(0f, Preset.MAX.applyTo(EnhanceSettings(ai = true, blocks = PIXELS_4)).deblock)
+        // Without AI they are smoothed as before.
+        assertEquals(Preset.MAX.deblock, Preset.MAX.applyTo(EnhanceSettings(blocks = PIXELS_4)).deblock)
+    }
+
+    @Test
+    fun aiInputDiffers_onlyForPassesBeforeTheAi() {
+        val base = EnhanceSettings(ai = true, denoise = 0.2f, sharpen = 0.2f, clarity = 0.2f, upscale = Upscale.X2)
+        assertFalse(base.aiInputDiffers(base.copy(sharpen = 0.9f, clarity = 0.5f, reach = 2f)))
+        assertTrue(base.aiInputDiffers(base.copy(denoise = 0.3f)))
+        assertTrue(base.aiInputDiffers(base.copy(deblock = 0.3f)))
+        assertTrue(base.aiInputDiffers(base.copy(upscale = Upscale.X1_5)))
+        assertTrue(base.aiInputDiffers(base.copy(blocks = COMPRESSION_8)))
+        assertTrue(base.aiInputDiffers(base.copy(ai = false)))
+    }
+
     private companion object {
         val COMPRESSION_8 = BlockGrid(8, 0, 0, BlockKind.COMPRESSION, strength = 2.5)
+        val PIXELS_4 = BlockGrid(4, 0, 0, BlockKind.PIXELS, strength = 7.0)
     }
 }

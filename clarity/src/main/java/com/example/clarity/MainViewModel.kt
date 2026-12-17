@@ -2,9 +2,11 @@ package com.example.clarity
 
 import android.app.Application
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.clarity.effects.AiPreview
 import com.example.clarity.effects.HALF_SPLIT
 import com.example.clarity.effects.LiveParams
 import com.example.clarity.effects.NO_SPLIT
@@ -25,7 +27,8 @@ enum class CompareMode { ENHANCED, SPLIT, ORIGINAL }
 
 sealed interface ExportState {
     data object Idle : ExportState
-    data class Running(val percent: Int) : ExportState
+    /** [secondsLeft] is an estimate, once there is enough progress to make one. */
+    data class Running(val percent: Int, val secondsLeft: Long? = null) : ExportState
     data class Done(val video: SavedVideo) : ExportState
     data class Failed(val reason: String?) : ExportState
 }
@@ -50,6 +53,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Read by the preview's shaders on every frame. */
     val liveParams = LiveParams(_state.value.settings)
+
+    /** When the preview's AI pass runs. */
+    val aiPreview = AiPreview()
 
     /** Where the preview was, so it can resume after rotation or returning to the app. */
     var playbackPositionMs: Long = 0L
@@ -93,7 +99,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 null
             }
             _state.update { current ->
-                val auto = analysis?.suggestedSettings()
+                val auto = analysis?.suggestedSettings(ai = current.settings.ai)
                 val settings = if (current.preset == Preset.AUTO && auto != null) auto else current.settings
                 current.copy(loading = false, analysis = analysis).withSettings(settings)
             }
@@ -103,7 +109,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun choosePreset(preset: Preset) {
         _state.update { current ->
             val settings = if (preset == Preset.AUTO) {
-                current.analysis?.suggestedSettings() ?: current.settings
+                current.analysis?.suggestedSettings(ai = current.settings.ai) ?: current.settings
             } else {
                 preset.applyTo(current.settings)
             }
@@ -124,6 +130,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.withSettings(it.settings.copy(upscale = upscale)) }
     }
 
+    /**
+     * Turns the AI model on or off. A chosen preset is applied again in its AI or plain
+     * form, since the sliders do much less work with the AI on.
+     */
+    fun setAi(on: Boolean) {
+        _state.update { current ->
+            val switched = current.settings.copy(ai = on)
+            val settings = when (val preset = current.preset) {
+                null -> switched
+                Preset.AUTO -> current.analysis?.suggestedSettings(ai = on) ?: switched
+                else -> preset.applyTo(switched)
+            }
+            current.withSettings(settings)
+        }
+    }
+
     fun setCompare(mode: CompareMode) {
         liveParams.split = when (mode) {
             CompareMode.ENHANCED -> NO_SPLIT
@@ -140,11 +162,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (current.export is ExportState.Running || current.settings.isNoOp) return
         val settings = current.settings.rounded()
         _state.update { it.copy(export = ExportState.Running(0)) }
+        val started = SystemClock.elapsedRealtime()
         exportJob = viewModelScope.launch {
             val result = try {
                 val saved = exporter.export(uri, info, settings) { percent ->
+                    val running = ExportState.Running(percent, secondsLeft(started, percent))
                     _state.update { s ->
-                        if (s.export is ExportState.Running) s.copy(export = ExportState.Running(percent)) else s
+                        if (s.export is ExportState.Running) s.copy(export = running) else s
                     }
                 }
                 ExportState.Done(saved)
@@ -169,6 +193,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { if (it.export is ExportState.Running) it else it.copy(export = ExportState.Idle) }
     }
 
+    /** Time left, judged from the pace so far; null until a few seconds and percent in. */
+    private fun secondsLeft(started: Long, percent: Int): Long? {
+        val elapsed = (SystemClock.elapsedRealtime() - started) / 1000.0
+        if (percent < MIN_PERCENT_FOR_ESTIMATE || elapsed < MIN_SECONDS_FOR_ESTIMATE || percent >= 100) return null
+        return (elapsed * (100 - percent) / percent).toLong()
+    }
+
     private fun editSettings(change: (EnhanceSettings) -> EnhanceSettings) {
         _state.update { current -> current.copy(preset = null).withSettings(change(current.settings)) }
     }
@@ -179,7 +210,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return copy(settings = settings)
     }
 
+    override fun onCleared() {
+        aiPreview.cancel()
+        aiPreview.listener = null
+    }
+
     private companion object {
         const val TAG = "Clarity"
+        const val MIN_PERCENT_FOR_ESTIMATE = 2
+        const val MIN_SECONDS_FOR_ESTIMATE = 5.0
     }
 }

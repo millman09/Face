@@ -33,6 +33,11 @@ data class EnhanceSettings(
      * reaches this much further. Measured, not set by the user.
      */
     val reach: Float = 1f,
+    /**
+     * Upscale with the AI model instead of the plain filter. It sharpens and cleans up
+     * far more, but takes seconds per frame, so the preview shows it only when paused.
+     */
+    val ai: Boolean = false,
 ) {
     init {
         require(denoise in 0f..1f) { "denoise must be in 0..1, was $denoise" }
@@ -44,7 +49,24 @@ data class EnhanceSettings(
 
     /** True when the exported video would look the same as the original. */
     val isNoOp: Boolean
-        get() = deblock == 0f && denoise == 0f && sharpen == 0f && clarity == 0f && upscale == Upscale.OFF
+        get() = !ai && deblock == 0f && denoise == 0f && sharpen == 0f && clarity == 0f && upscale == Upscale.OFF
+
+    /**
+     * For video made of enlarged pixels, how many times to shrink frames before the AI
+     * pass, which brings back the real pixels: the model works far better on those than
+     * on the blocks. 1 means frames go to the AI as they are.
+     */
+    val aiPixelShrink: Int
+        get() = if (ai && blocks?.kind == BlockKind.PIXELS) blocks.size else 1
+
+    /**
+     * Whether the AI pass gets a different picture with [other] than with these: the
+     * passes before it, or the size it works at, differ. Sharpening and clarity come
+     * after it, so changing them reuses the AI's result.
+     */
+    fun aiInputDiffers(other: EnhanceSettings): Boolean =
+        ai != other.ai || deblock != other.deblock || denoise != other.denoise ||
+            blocks != other.blocks || upscale != other.upscale
 
     /** Values for the block smoothing shader. */
     val deblockShader: DeblockShaderValues
@@ -101,8 +123,14 @@ data class EnhanceSettings(
 
     /** How far, in pixels of the output, the sharpening passes look. */
     private val sharpenRadius: Float
-        // Upscaling and wide blur both spread each edge over more pixels.
-        get() = upscale.factor * reach
+        get() = if (ai) {
+            // The AI leaves edges one pixel wide at 4× the size it was given. They only
+            // widen if its result is enlarged further, as for enlarged-pixel video.
+            max(1f, upscale.factor * aiPixelShrink / AI_SCALE)
+        } else {
+            // Upscaling and wide blur both spread each edge over more pixels.
+            upscale.factor * reach
+        }
 
     /** Values for the pass that smooths along edges before they are sharpened. */
     val edgeSmoothShader: EdgeSmoothShaderValues
@@ -145,6 +173,9 @@ data class EnhanceSettings(
 
         private const val CRISP_START = 0.15f
 
+        /** How many times the AI model enlarges what it is given. */
+        private const val AI_SCALE = 4f
+
         private fun roundPercent(value: Float) = (value * 100f).roundToInt() / 100f
     }
 }
@@ -181,21 +212,37 @@ data class SharpenShaderValues(
  * Ready-made strengths. [AUTO] uses values measured from the video itself; [MAX] turns
  * everything up for the most drastic change. Blocks are only smoothed when the analysis
  * found some.
+ *
+ * With AI on, the sliders add to what the AI does, which already sharpens and cleans a
+ * lot, so each preset uses its smaller "ai" strengths.
  */
-enum class Preset(val denoise: Float, val sharpen: Float, val clarity: Float, val deblock: Float) {
-    AUTO(0f, 0f, 0f, 0f),
+enum class Preset(
+    val denoise: Float,
+    val sharpen: Float,
+    val clarity: Float,
+    val deblock: Float,
+    val aiDenoise: Float,
+    val aiSharpen: Float,
+    val aiClarity: Float,
+) {
+    AUTO(0f, 0f, 0f, 0f, 0f, 0f, 0f),
     // Grain reduction rises only a little: it softens what sharpening brings out.
-    GENTLE(0.20f, 0.40f, 0.15f, 0.40f),
-    STANDARD(0.30f, 0.60f, 0.30f, 0.65f),
-    STRONG(0.35f, 0.85f, 0.45f, 0.90f),
-    MAX(0.40f, 1.00f, 0.65f, 1.00f);
+    GENTLE(0.20f, 0.40f, 0.15f, 0.40f, aiDenoise = 0f, aiSharpen = 0.05f, aiClarity = 0.10f),
+    STANDARD(0.30f, 0.60f, 0.30f, 0.65f, aiDenoise = 0.10f, aiSharpen = 0.15f, aiClarity = 0.20f),
+    STRONG(0.35f, 0.85f, 0.45f, 0.90f, aiDenoise = 0.15f, aiSharpen = 0.35f, aiClarity = 0.35f),
+    MAX(0.40f, 1.00f, 0.65f, 1.00f, aiDenoise = 0.20f, aiSharpen = 0.60f, aiClarity = 0.50f);
 
-    /** Applies this preset's strengths and keeps the chosen upscale. */
+    /** Applies this preset's strengths and keeps the chosen upscale and AI setting. */
     fun applyTo(settings: EnhanceSettings): EnhanceSettings = settings.copy(
-        denoise = denoise,
-        sharpen = sharpen,
-        clarity = clarity,
-        deblock = if (settings.blocks != null) deblock else 0f,
+        denoise = if (settings.ai) aiDenoise else denoise,
+        sharpen = if (settings.ai) aiSharpen else sharpen,
+        clarity = if (settings.ai) aiClarity else clarity,
+        deblock = when {
+            settings.blocks == null -> 0f
+            // The AI is given the real pixels instead, which beats smoothing the blocks.
+            settings.aiPixelShrink > 1 -> 0f
+            else -> deblock
+        },
     )
 }
 

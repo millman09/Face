@@ -1,6 +1,7 @@
 package com.example.clarity
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.sin
@@ -224,5 +225,54 @@ class ImageMetricsTest {
             listOf(grid, null, grid),
         )
         assertEquals(grid, analysis.blocks)
+    }
+
+    @Test
+    fun analysis_withAiFinishesLightly() {
+        val analysis = VideoAnalysis(PixelSize(640, 360), noiseSigma = 1.0, blurScore = 0.6, contrast = 30.0)
+        val plain = analysis.suggestedSettings()
+        val ai = analysis.suggestedSettings(ai = true)
+        assertTrue(ai.ai)
+        assertFalse(plain.ai)
+        assertEquals(plain.upscale, ai.upscale)
+        // The model does the sharpening; the passes after it only add a light finish.
+        assertEquals(0.15f, ai.sharpen, 1e-6f)
+        assertTrue(ai.sharpen < plain.sharpen)
+        assertTrue(ai.clarity <= plain.clarity)
+        assertTrue(ai.clarity > 0f)
+    }
+
+    @Test
+    fun analysis_withAiStillCleansCompressionBlocks() {
+        val analysis = VideoAnalysis(
+            PixelSize(640, 360),
+            noiseSigma = 1.0,
+            blurScore = 0.4,
+            contrast = 45.0,
+            blocks = BlockGrid(8, 0, 0, BlockKind.COMPRESSION, strength = 1.5),
+        )
+        val settings = analysis.suggestedSettings(ai = true)
+        // Left in, the blocks' edges and checks look like detail to the model.
+        assertTrue(settings.deblock >= 0.35f)
+        assertTrue(settings.denoise > 0f)
+    }
+
+    @Test
+    fun analysis_withAiGivesEnlargedPixelsToTheModel() {
+        val grid = BlockGrid(4, 0, 0, BlockKind.PIXELS, strength = 7.0)
+        val analysis = VideoAnalysis(PixelSize(640, 480), noiseSigma = 0.5, blurScore = 0.3, contrast = 45.0, blocks = grid)
+        val settings = analysis.suggestedSettings(ai = true)
+        assertEquals(0f, settings.deblock)
+        assertEquals(grid, settings.blocks)
+        assertEquals(4, settings.aiPixelShrink)
+    }
+
+    @Test
+    fun analysis_withAiSuggestionsStayInRange() {
+        val extreme = VideoAnalysis(PixelSize(160, 120), noiseSigma = 50.0, blurScore = 0.0, contrast = 0.0)
+        val settings = extreme.suggestedSettings(ai = true)
+        listOf(settings.denoise, settings.sharpen, settings.clarity, settings.deblock).forEach {
+            assertTrue(it in 0f..1f)
+        }
     }
 }
